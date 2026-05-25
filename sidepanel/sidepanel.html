@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>网页AI助手</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <div class="container">
+    <!-- 顶部标题栏 -->
+    <div class="header">
+      <h1>网页AI助手</h1>
+      <div class="header-actions">
+        <button id="settingsBtn" class="btn-icon" title="API设置">⚙</button>
+      </div>
+    </div>
+
+    <!-- 一键提取并分析 -->
+    <div class="actions-primary">
+      <button id="quickAnalyzeBtn" class="btn-quick">提取并分析</button>
+    </div>
+
+    <!-- 分步操作 -->
+    <div class="actions-row">
+      <button id="readPageBtn" class="btn-primary">提取正文</button>
+      <button id="sendBtn" class="btn-send" disabled>发送分析</button>
+    </div>
+
+    <!-- 页面信息预览 -->
+    <div id="pageInfo" class="page-info hidden">
+      <div class="info-header">
+        <span class="info-title" id="pageTitle"></span>
+        <span class="info-length" id="pageLength"></span>
+        <button id="toggleContent" class="btn-text">预览 ▸</button>
+      </div>
+      <div id="contentPreview" class="content-preview hidden"></div>
+    </div>
+
+    <!-- 自定义指令 -->
+    <div class="prompt-area">
+      <input type="text" id="promptInput"
+             placeholder="自定义指令（可选）：例如「总结核心观点」">
+    </div>
+
+    <!-- 状态提示 -->
+    <div id="statusBar" class="status-bar hidden"></div>
+
+    <!-- AI 回复区域（占据剩余空间） -->
+    <div id="responseArea" class="response-area hidden">
+      <div class="response-header">
+        <span>AI 回复</span>
+        <button id="copyBtn" class="btn-text" title="复制回复内容">复制</button>
+      </div>
+      <div id="responseContent" class="response-content markdown-body"></div>
+    </div>
+
+    <!-- 更多工具（二级折叠面板） -->
+    <div class="tools-panel">
+      <button id="toolsToggleBtn" class="tools-toggle">
+        <span>更多工具</span>
+        <span id="toolsArrow" class="tools-arrow">▸</span>
+      </button>
+      <div id="toolsBody" class="tools-body collapsed">
+        <div class="ocr-toggle">
+          <label class="toggle-label">
+            <input type="checkbox" id="ocrCheckbox">
+            <span class="toggle-text">识别图片文字</span>
+          </label>
+          <span class="toggle-hint">将正文区图片发给AI提取其中文字</span>
+        </div>
+        <div class="reader-section">
+          <span class="reader-label">阅读模式</span>
+          <span id="readerStatus" class="reader-status off">未开启</span>
+          <button id="readerToggleBtn" class="btn-reader-off">开启</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

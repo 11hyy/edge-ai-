@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>网页AI助手 - 设置</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>API 设置</h1>
+      <p class="subtitle">配置 AI 接口参数，支持所有兼容 OpenAI 格式的 API</p>
+    </div>
+
+    <form id="settingsForm" class="settings-form">
+      <!-- API 端点 -->
+      <div class="form-group">
+        <label for="endpoint">API 端点地址</label>
+        <input type="url" id="endpoint" name="endpoint"
+               placeholder="https://api.openai.com/v1/chat/completions"
+               autocomplete="off">
+        <span class="hint">支持 OpenAI、DeepSeek、通义千问等兼容接口，以及各类 API 代理</span>
+      </div>
+
+      <!-- API Key -->
+      <div class="form-group">
+        <label for="apiKey">API Key</label>
+        <div class="key-input-wrapper">
+          <input type="password" id="apiKey" name="apiKey"
+                 placeholder="sk-xxxxxxxxxxxxxxxx"
+                 autocomplete="off">
+          <button type="button" id="toggleKeyBtn" class="btn-text" title="显示/隐藏密钥">👁</button>
+        </div>
+        <span class="hint warning">密钥仅保存在浏览器本地存储中，不会上传到任何第三方服务器</span>
+      </div>
+
+      <!-- 模型名称 -->
+      <div class="form-group">
+        <label for="model">模型名称</label>
+        <input type="text" id="model" name="model"
+               placeholder="gpt-4o"
+               autocomplete="off">
+        <span class="hint">例如：gpt-4o、gpt-3.5-turbo、deepseek-chat、claude-sonnet-4-6 等</span>
+      </div>
+
+      <!-- 系统提示词 -->
+      <div class="form-group">
+        <label for="systemPrompt">系统提示词</label>
+        <textarea id="systemPrompt" name="systemPrompt" rows="4"
+                  placeholder="你是一个专业的网页内容分析助手..."></textarea>
+        <span class="hint">定义 AI 的角色和行为方式</span>
+      </div>
+
+      <!-- 按钮区域 -->
+      <div class="form-actions">
+        <button type="submit" class="btn-primary">保存设置</button>
+        <button type="button" id="testBtn" class="btn-test">测试连接</button>
+        <button type="button" id="resetBtn" class="btn-secondary">恢复默认</button>
+      </div>
+
+      <!-- 状态消息 -->
+      <div id="formStatus" class="form-status hidden"></div>
+    </form>
+
+    <div class="footer">
+      <h3>快速配置参考</h3>
+      <table class="config-table">
+        <thead>
+          <tr><th>服务商</th><th>API 端点</th><th>模型示例</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>OpenAI</td>
+            <td><code>https://api.openai.com/v1/chat/completions</code></td>
+            <td>gpt-4o, gpt-3.5-turbo</td>
+          </tr>
+          <tr>
+            <td>DeepSeek</td>
+            <td><code>https://api.deepseek.com/chat/completions</code></td>
+            <td>deepseek-chat</td>
+          </tr>
+          <tr>
+            <td>通义千问</td>
+            <td><code>https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions</code></td>
+            <td>qwen-plus, qwen-max</td>
+          </tr>
+          <tr>
+            <td>Anthropic（需代理）</td>
+            <td><code>https://api.anthropic.com/v1/messages</code></td>
+            <td>claude-sonnet-4-6</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="note">注：Anthropic 接口格式与 OpenAI 不同，需使用兼容代理。推荐使用支持多模型的 API 代理服务。</p>
+    </div>
+  </div>
+
+  <script src="options.js"></script>
+</body>
+</html>

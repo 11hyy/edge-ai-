@@ -1,0 +1,371 @@
+/**
+ * 网页AI助手 - 内容脚本
+ * 功能：正文提取 / 纯净提取 / 阅读模式（实时清理页面干扰组件）
+ */
+
+// ==================== 阅读模式状态 ====================
+let readerModeActive = false;
+let readerStyleEl = null;
+const readerHiddenEls = [];
+
+// ==================== 正文提取 ====================
+
+function extractContent() {
+  const semanticSelectors = [
+    'article', '[role="main"]', 'main',
+    '.post-content', '.article-content', '.entry-content',
+    '.post-body', '#article-content', '.markdown-body'
+  ];
+
+  for (const selector of semanticSelectors) {
+    const el = document.querySelector(selector);
+    if (el) {
+      const text = extractTextFromElement(el);
+      if (text.length > 200) return buildResult(text);
+    }
+  }
+
+  const generalSelectors = [
+    '.content', '#content', '.post', '.article',
+    '.main-content', '#main-content', '.page-content'
+  ];
+
+  for (const selector of generalSelectors) {
+    const el = document.querySelector(selector);
+    if (el) {
+      const text = extractTextFromElement(el);
+      if (text.length > 100) return buildResult(text);
+    }
+  }
+
+  const mainEl = findMainContentArea();
+  if (mainEl) {
+    const text = extractTextFromElement(mainEl);
+    if (text.length > 100) return buildResult(text);
+  }
+
+  const text = extractTextFromElement(document.body);
+  return buildResult(text);
+}
+
+function findMainContentArea() {
+  const candidates = document.querySelectorAll('div, section, .post, .article, .entry');
+  let bestEl = null;
+  let bestScore = 0;
+
+  for (const el of candidates) {
+    if (el.offsetHeight < 100) continue;
+    if (el.matches('nav, header, footer, aside, .nav, .sidebar, .footer, .header, .menu, .ad, .ads, .comment, .comments')) continue;
+
+    const textLen = el.textContent.replace(/\s+/g, ' ').trim().length;
+    if (textLen < 200) continue;
+
+    const tagCount = el.querySelectorAll('*').length;
+    const density = tagCount / Math.max(textLen, 1);
+    const score = textLen / (1 + density * 10);
+
+    if (score > bestScore) { bestScore = score; bestEl = el; }
+  }
+
+  return bestEl;
+}
+
+function extractTextFromElement(el) {
+  const clone = el.cloneNode(true);
+  const noiseSelectors = [
+    'script', 'style', 'noscript', 'iframe', 'svg', 'canvas',
+    'nav', 'header', 'footer', 'aside',
+    'input', 'textarea', 'select', 'button',
+    '[aria-hidden="true"]', '[hidden]',
+    '.nav', '.navbar', '.sidebar', '.footer', '.header',
+    '.menu', '.dropdown', '.breadcrumb',
+    '.ad', '.ads', '.advertisement', '.sponsor',
+    '.social', '.share', '.comment', '.comments',
+    '.related', '.recommend', '.suggestion',
+    '.cookie', '.consent', '.popup', '.modal',
+    '.pagination', '.page-nav',
+    '.author-bio', '.meta', '.posted'
+  ];
+  clone.querySelectorAll(noiseSelectors.join(',')).forEach(el => el.remove());
+
+  const paragraphs = [];
+  extractParagraphs(clone, paragraphs);
+
+  if (paragraphs.length === 0) {
+    return clone.textContent.replace(/\s+/g, ' ').trim();
+  }
+  return paragraphs.join('\n\n');
+}
+
+function extractParagraphs(node, result) {
+  const blockTags = new Set(['P', 'DIV', 'SECTION', 'ARTICLE', 'LI', 'TD', 'TH', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'TR']);
+
+  for (const child of node.childNodes) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      const text = child.textContent.replace(/\s+/g, ' ').trim();
+      if (text.length >= 15) result.push(text);
+    } else if (child.nodeType === Node.ELEMENT_NODE) {
+      const tag = child.tagName;
+      if (blockTags.has(tag)) {
+        const text = child.textContent.replace(/\s+/g, ' ').trim();
+        if (text.length >= 15) result.push(text);
+      } else if (tag === 'UL' || tag === 'OL') {
+        for (const li of child.children) {
+          const text = li.textContent.replace(/\s+/g, ' ').trim();
+          if (text.length >= 10) result.push('• ' + text);
+        }
+      } else if (tag !== 'BR') {
+        extractParagraphs(child, result);
+      }
+    }
+  }
+}
+
+function buildResult(text) {
+  const maxLength = 8000;
+
+  // ── 去重：移除重复段落，相同内容只保留首次出现 ──
+  let content = deduplicateParagraphs(text);
+
+  let truncated = false;
+  if (content.length > maxLength) {
+    const breakPoints = ['. ', '。', '！', '？', '\n', ' '];
+    let cutAt = maxLength;
+    for (const bp of breakPoints) {
+      const idx = content.lastIndexOf(bp, maxLength);
+      if (idx > maxLength * 0.7) { cutAt = idx + bp.length; break; }
+    }
+    content = content.substring(0, cutAt).trim();
+    truncated = true;
+  }
+
+  return {
+    title: document.title,
+    url: window.location.href,
+    content: content,
+    length: content.length,
+    truncated: truncated
+  };
+}
+
+/**
+ * 段落级去重：通过指纹 + 相似度比对，过滤重复/高度相似的文本块
+ * 解决同一段文字在正文、摘要、推荐位等多次出现的问题
+ */
+function deduplicateParagraphs(text) {
+  const blocks = text.split('\n\n').filter(b => b.trim().length >= 15);
+  if (blocks.length <= 1) return text;
+
+  const seen = [];   // { fp, len, words }
+  const unique = [];
+
+  for (const block of blocks) {
+    if (isDuplicateBlock(block, seen)) continue;
+    const fp = makeFingerprint(block);
+    seen.push({
+      fp: fp,
+      len: fp.length,
+      words: fp.length >= 80 ? new Set(fp.split(/\s+/)) : null
+    });
+    unique.push(block);
+  }
+
+  return unique.join('\n\n');
+}
+
+/** 生成归一化指纹：去标点、统一大小写、压缩空格 */
+function makeFingerprint(text) {
+  return text.toLowerCase()
+    .replace(/[^\w\s一-鿿぀-ゟ゠-ヿ가-힯]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** 判断当前块是否与已有块重复 */
+function isDuplicateBlock(text, seen) {
+  const fp = makeFingerprint(text);
+  if (fp.length < 20) return false;  // 太短的不去重，保留
+
+  for (const s of seen) {
+    // 快速排除：长度差超过 35%
+    if (Math.abs(fp.length - s.len) > s.len * 0.35) continue;
+
+    // 短文本（<100字符）：精确指纹匹配
+    if (fp.length < 100) {
+      if (fp === s.fp) return true;
+      continue;
+    }
+
+    // 长文本：单词集合 Jaccard 相似度 ≥ 80% 判为重复
+    const words = new Set(fp.split(/\s+/));
+    let overlap = 0;
+    for (const w of words) {
+      if (s.words.has(w)) overlap++;
+    }
+    const ratio = overlap / Math.min(words.size, s.words.size);
+    if (ratio >= 0.8) return true;
+  }
+
+  return false;
+}
+
+// ==================== 阅读模式 ====================
+
+function enableReaderMode() {
+  if (readerModeActive) return { success: false, message: '阅读模式已开启' };
+
+  // 注入隐藏干扰元素的全局样式（O(1)，不遍历DOM）
+  const css = `
+    nav, header:not([id]), footer:not([id]), aside,
+    .nav, .navbar, .navigation, .menu, .sidebar, .side-nav,
+    .footer, .site-footer, .page-footer, .header, .site-header, .page-header,
+    .breadcrumb, .pagination, .page-nav, .prev-next,
+    .ad, .ads, .advertisement, .sponsor, [class*="ad-"], [class*="ads-"],
+    [id*="google_ads"], [id*="adslot"], [id*="banner-ad"],
+    [class*="cookie"], [class*="consent"], [class*="gdpr"], [class*="cc-banner"],
+    [class*="modal"], [class*="overlay"], [class*="popup"], [class*="lightbox"],
+    [role="dialog"], [role="alertdialog"],
+    [class*="sidebar"], [class*="toolbar"], [class*="side-bar"], [class*="side-tool"],
+    [class*="floating"], [class*="float-"],
+    [class*="social"], [class*="share"], [class*="sharing"],
+    [class*="comment"], [class*="related"], [class*="recommend"], [class*="suggestion"],
+    [class*="chat"], [class*="widget"], [class*="intercom"], [class*="drift"],
+    [class*="messenger"], [class*="livechat"], [class*="chatbot"], [class*="zendesk"],
+    [class*="newsletter"], [class*="subscribe"], [class*="signup"], [class*="paywall"],
+    [class*="back-to-top"], [class*="scroll-to-top"],
+    iframe[src*="ad"], iframe[src*="doubleclick"]
+    { display: none !important; visibility: hidden !important; height: 0 !important; overflow: hidden !important; }
+
+    /* 正文区域：加宽、居中、舒适排版 */
+    article, main, [role="main"],
+    .post-content, .article-content, .entry-content, .post-body,
+    .content, #content, .post, .article, .main-content, #main-content,
+    .markdown-body, .page-content
+    {
+      max-width: 780px !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
+      padding: 24px 20px !important;
+      font-size: 17px !important;
+      line-height: 1.85 !important;
+      color: #222 !important;
+      float: none !important;
+      width: auto !important;
+    }
+
+    /* 正文内段落间距 */
+    article p, main p, .post-content p, .article-content p, .entry-content p,
+    .content p, #content p, .post p, .article p
+    { margin-bottom: 1.2em !important; }
+
+    body { background: #f0f0f0 !important; }
+  `;
+
+  readerStyleEl = document.createElement('style');
+  readerStyleEl.id = '__ai_reader_mode__';
+  readerStyleEl.textContent = css;
+  document.head.appendChild(readerStyleEl);
+
+  // 轻量清理：仅检查有内联 position:fixed/sticky 的元素（不含getComputedStyle，不触发重排）
+  const floatTargets = document.querySelectorAll('div, span, aside, section');
+  for (let i = 0; i < floatTargets.length; i++) {
+    const el = floatTargets[i];
+    const inline = el.getAttribute('style') || '';
+    if ((inline.includes('position:fixed') || inline.includes('position: fixed') ||
+         inline.includes('position:sticky') || inline.includes('position: sticky')) &&
+        !isContentElement(el)) {
+      readerHiddenEls.push(el);
+      el.style.setProperty('display', 'none', 'important');
+    }
+  }
+
+  readerModeActive = true;
+  return { success: true, mode: 'on', floatHidden: readerHiddenEls.length };
+}
+
+function disableReaderMode() {
+  if (!readerModeActive) return { success: false, message: '阅读模式未开启' };
+
+  if (readerStyleEl) { readerStyleEl.remove(); readerStyleEl = null; }
+
+  for (const el of readerHiddenEls) {
+    el.style.display = '';
+  }
+  readerHiddenEls.length = 0;
+
+  readerModeActive = false;
+  return { success: true, mode: 'off' };
+}
+
+function toggleReaderMode() {
+  return readerModeActive ? disableReaderMode() : enableReaderMode();
+}
+
+function isContentElement(el) {
+  if (el.textContent.replace(/\s+/g, '').length > 400) return true;
+  if (el.querySelector('article, [role="main"], main, h1, h2, h3')) return true;
+  return false;
+}
+
+// ==================== 图片检测（OCR 前置） ====================
+
+/** 定位正文区域内的有效图片，返回 src 列表供后续 base64 转换 */
+function detectImages() {
+  const mainEl = findMainContentArea() || document.body;
+  const imgs = mainEl.querySelectorAll('img');
+  const result = [];
+
+  for (const img of imgs) {
+    // 过滤太小或不可见的图
+    if (img.naturalWidth < 80 || img.naturalHeight < 80) continue;
+    if (img.clientWidth === 0 || img.clientHeight === 0) continue;
+
+    const src = (img.src || img.getAttribute('data-src') || '').trim();
+    if (!src || src.startsWith('data:image/svg')) continue;
+
+    // 过滤明显是图标/头像的图
+    const low = src.toLowerCase();
+    if (/[/.](icon|logo|avatar|emoji|favicon)[/.]/.test(low)) continue;
+    if (/(\b|[-_])(icon|avatar|logo)(\b|[-_])/.test(low)) continue;
+
+    // 超大图标记（> 4MP），后续 resize 处理
+    const tooLarge = img.naturalWidth * img.naturalHeight > 4000000;
+
+    result.push({
+      src: src,
+      alt: (img.alt || '').trim(),
+      width: img.naturalWidth,
+      height: img.naturalHeight,
+      tooLarge: tooLarge
+    });
+
+    if (result.length >= 6) break;
+  }
+
+  return result;
+}
+
+// ==================== 消息路由 ====================
+
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.action === 'extractContent') {
+    try { sendResponse({ success: true, data: extractContent() }); }
+    catch (err) { sendResponse({ success: false, error: '提取失败：' + err.message }); }
+  }
+
+  if (request.action === 'toggleReaderMode') {
+    try { sendResponse(toggleReaderMode()); }
+    catch (err) { sendResponse({ success: false, error: '阅读模式切换失败：' + err.message }); }
+  }
+
+  if (request.action === 'getReaderState') {
+    sendResponse({ active: readerModeActive });
+  }
+
+  if (request.action === 'detectImages') {
+    try { sendResponse({ success: true, images: detectImages() }); }
+    catch (err) { sendResponse({ success: false, error: '图片检测失败：' + err.message }); }
+  }
+
+  return true;
+});
