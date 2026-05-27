@@ -197,7 +197,7 @@ function updatePageInfo() {
   els.pageTitle.textContent = data.title;
   els.pageTitle.title = data.title;
   els.pageLength.textContent = `${data.length} 字符${data.truncated ? '（已截断）' : ''}`;
-  els.contentPreview.textContent = data.content.substring(0, 500) + (data.content.length > 500 ? '...' : '');
+  els.contentPreview.textContent = data.content;
   els.contentPreview.classList.add('hidden');
   els.toggleContent.textContent = '预览内容 ▸';
   els.pageInfo.classList.remove('hidden');
