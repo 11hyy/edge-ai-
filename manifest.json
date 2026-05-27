@@ -6,7 +6,7 @@
   "permissions": ["sidePanel", "storage", "activeTab", "scripting"],
   "host_permissions": ["<all_urls>"],
   "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; worker-src 'self' blob:; connect-src *; img-src * data:;"
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; object-src 'self'; worker-src 'self' blob:; connect-src *; img-src * data:;"
   },
   "side_panel": {
     "default_path": "sidepanel/sidepanel.html"
