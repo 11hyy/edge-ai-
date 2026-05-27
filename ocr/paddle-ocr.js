@@ -1,36 +1,43 @@
 /* ========== PaddleOCR PP-OCRv5 ONNX 浏览器推理管线 ========== */
-/* global ort */
 
-let ocrInstance = null; // 单例
+let ocrInstance = null;  // 单例
+let ortModule = null;    // ORT Web 模块（动态导入缓存）
 
 class PaddleOCR {
   constructor() {
     this.detSession = null;
     this.recSession = null;
-    this.chars = []; // 字符字典
+    this.chars = [];     // 字符字典
     this.ready = false;
   }
 
-  /** 初始化：加载 ONNX 模型 + 字符字典。onProgress 回调接收状态字符串 */
+  /** 初始化：动态导入ORT → 加载ONNX模型 → 创建推理会话 */
   async init(basePath, onProgress) {
     if (this.ready) return;
 
     const report = (msg) => { if (onProgress) onProgress(msg); };
 
-    report('配置推理引擎...');
+    // 动态导入 ONNX Runtime Web ESM（避免 unsafe-eval CSP 限制）
+    if (!ortModule) {
+      report('加载推理引擎(ORT Web)...');
+      ortModule = await import(basePath + 'ort.all.min.mjs');
+    }
+    const ort = ortModule.default || ortModule;
+
+    report('配置推理后端...');
     ort.env.wasm.wasmPaths = basePath;
     ort.env.wasm.numThreads = 1;
-    ort.env.wasm.proxy = false; // 禁用 JSEP 后端，只用基础 WASM
+    ort.env.wasm.proxy = false; // 禁用 JSEP，只用基础 WASM
 
     // 加载模型文件
-    report('加载检测模型(det.onnx)...');
+    report('加载检测模型(4.7MB)...');
     const [detBuf, recBuf, keysText] = await Promise.all([
       fetch(basePath + 'det.onnx').then(r => r.arrayBuffer()),
       fetch(basePath + 'rec.onnx').then(r => r.arrayBuffer()),
       fetch(basePath + 'keys.txt').then(r => r.text())
     ]);
 
-    report('加载识别模型(rec.onnx)...');
+    report('加载识别模型(16MB)...');
     this.chars = keysText.split(/\r?\n/).filter(c => c.length > 0);
 
     // 创建推理会话
@@ -40,6 +47,9 @@ class PaddleOCR {
 
     report('初始化识别会话...');
     this.recSession = await ort.InferenceSession.create(recBuf, opts);
+
+    // 将 ort 引用保存到实例，供后续使用
+    this._ort = ort;
 
     this.ready = true;
     report('模型就绪');
@@ -300,7 +310,7 @@ class PaddleOCR {
       }
     }
 
-    return new ort.Tensor('float32', data, [1, 3, h, w]);
+    return new this._ort.Tensor('float32', data, [1, 3, h, w]);
   }
 }
 
