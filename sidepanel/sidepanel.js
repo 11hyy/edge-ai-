@@ -541,9 +541,46 @@ function updateSidebarAdaptUI(active) {
   }
 }
 
-/* ========== 屏幕OCR ========== */
+/* ========== 屏幕OCR（通过沙盒iframe + postMessage） ========== */
 
-/** 截取当前标签页可见区域，用本地PaddleOCR识别文字（ONNX推理，完全离线） */
+let _ocrMsgId = 0;
+const _ocrPending = {}; // id → { resolve, reject, onProgress }
+
+/** 向 OCR 沙盒发送消息并等待响应 */
+function _sendToSandbox(data, onProgress) {
+  return new Promise((resolve, reject) => {
+    const id = ++_ocrMsgId;
+    _ocrPending[id] = { resolve, reject, onProgress };
+
+    const iframe = document.getElementById('ocrSandbox');
+    if (!iframe || !iframe.contentWindow) {
+      reject(new Error('OCR 沙盒页面未就绪，请重新加载扩展'));
+      return;
+    }
+
+    const handler = (event) => {
+      const msg = event.data;
+      if (!msg || msg.id !== id) return;
+
+      if (msg.type === 'progress') {
+        if (onProgress) onProgress(msg.msg);
+      } else if (msg.type === 'result') {
+        window.removeEventListener('message', handler);
+        delete _ocrPending[id];
+        resolve(msg.text);
+      } else if (msg.type === 'error') {
+        window.removeEventListener('message', handler);
+        delete _ocrPending[id];
+        reject(new Error(msg.message));
+      }
+    };
+
+    window.addEventListener('message', handler);
+    iframe.contentWindow.postMessage({ id, type: 'recognize', basePath: data.basePath, dataUrl: data.dataUrl }, '*');
+  });
+}
+
+/** 截取当前标签页可见区域，通过沙盒中的本地PaddleOCR识别文字（ONNX推理，完全离线） */
 async function captureAndOcr(tab) {
   try {
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 90 });
@@ -552,14 +589,12 @@ async function captureAndOcr(tab) {
       return null;
     }
 
-    // 初始化本地OCR引擎（首次加载模型约需数秒）
-    const ocr = await getOcrInstance(chrome.runtime.getURL('ocr/'), (msg) => {
+    const basePath = chrome.runtime.getURL('ocr/');
+    const text = await _sendToSandbox({ basePath, dataUrl }, (msg) => {
       showStatus('loading', '加载OCR模型：' + msg);
     });
 
-    // 执行识别
     showStatus('loading', '正在本地OCR识别屏幕文字...');
-    const text = await ocr.recognize(dataUrl);
 
     if (!text || !text.trim()) {
       showStatus('error', '屏幕OCR未识别到文字，当前页面可能不含可见文本');

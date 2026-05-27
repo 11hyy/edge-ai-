@@ -1,12 +1,15 @@
 {
   "manifest_version": 3,
   "name": "网页AI助手",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "读取网页内容并通过AI进行分析，以小窗形式显示回复",
   "permissions": ["sidePanel", "storage", "activeTab", "scripting"],
   "host_permissions": ["<all_urls>"],
   "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; object-src 'self'; worker-src 'self' blob:; connect-src *; img-src * data:;"
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src *; img-src * data:"
+  },
+  "sandbox": {
+    "pages": ["ocr/sandbox.html"]
   },
   "side_panel": {
     "default_path": "sidepanel/sidepanel.html"

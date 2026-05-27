@@ -17,12 +17,17 @@ class PaddleOCR {
 
     const report = (msg) => { if (onProgress) onProgress(msg); };
 
-    // 动态导入 ONNX Runtime Web ESM（避免 unsafe-eval CSP 限制）
+    // 获取 ORT：沙盒环境通过 script 标签全局加载，否则动态导入 ESM
     if (!ortModule) {
-      report('加载推理引擎(ORT Web)...');
-      ortModule = await import(basePath + 'ort.wasm.bundle.min.mjs');
+      if (typeof globalThis.ort !== 'undefined' && globalThis.ort.InferenceSession) {
+        ortModule = globalThis.ort; // 沙盒环境：ort.all.min.js 全局加载
+      } else {
+        report('加载推理引擎(ORT Web)...');
+        ortModule = await import(basePath + 'ort.wasm.bundle.min.mjs');
+      }
     }
-    const ort = ortModule.default || ortModule;
+    const ort = (ortModule.default && ortModule.default.InferenceSession)
+      ? ortModule.default : ortModule;
 
     report('配置推理后端...');
     ort.env.wasm.wasmPaths = basePath;
