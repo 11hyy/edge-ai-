@@ -1,0 +1,24 @@
+{
+  "name": "edge-ai-reader",
+  "version": "1.0.0",
+  "description": "",
+  "main": "background.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/11hyy/edge-ai-.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/11hyy/edge-ai-/issues"
+  },
+  "homepage": "https://github.com/11hyy/edge-ai-#readme",
+  "dependencies": {
+    "onnxruntime-web": "^1.26.0"
+  }
+}

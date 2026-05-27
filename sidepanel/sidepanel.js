@@ -694,58 +694,27 @@ function updateSidebarAdaptUI(active) {
 
 /* ========== 屏幕OCR ========== */
 
-/** 截取当前标签页可见区域，通过AI多模态识别文字，无需任何CDN */
+/** 截取当前标签页可见区域，用本地PaddleOCR识别文字（ONNX推理，完全离线） */
 async function captureAndOcr(tab) {
   try {
-    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 85 });
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 90 });
     if (!dataUrl) {
       showStatus('error', '屏幕截图失败，请确认当前页面不是系统页面');
       return null;
     }
 
-    showStatus('loading', '正在通过AI识别屏幕文字...');
+    // 初始化本地OCR引擎（首次加载模型约需数秒）
+    showStatus('loading', '正在加载本地OCR模型...');
+    const ocr = await getOcrInstance(chrome.runtime.getURL('ocr/'));
 
-    const messages = [
-      { role: 'system', content: '你是一个OCR文字识别助手。请准确提取图片中的所有可见文字，保持原有格式和排版。直接输出文字内容，不要添加任何说明。' },
-      { role: 'user', content: [
-        { type: 'text', text: '请识别并提取这张截图中的所有文字：' },
-        { type: 'image_url', image_url: { url: dataUrl, detail: 'high' } }
-      ]}
-    ];
+    // 执行识别
+    showStatus('loading', '正在本地OCR识别屏幕文字...');
+    const text = await ocr.recognize(dataUrl);
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 60000);
-
-    const response = await fetch(state.apiConfig.endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${state.apiConfig.apiKey}`
-      },
-      body: JSON.stringify({
-        model: state.apiConfig.model,
-        messages: messages,
-        temperature: 0.1,
-        max_tokens: 4096
-      }),
-      signal: controller.signal
-    });
-
-    clearTimeout(timeoutId);
-
-    if (!response.ok) {
-      const errData = await response.json().catch(() => ({}));
-      const errMsg = errData.error?.message || `HTTP ${response.status}`;
-      if (response.status === 400 && errMsg.includes('model')) {
-        throw new Error('当前模型不支持图片识别，请使用多模态模型（如GPT-4o、Claude 3等）');
-      }
-      throw new Error('AI接口错误：' + errMsg);
+    if (!text || !text.trim()) {
+      showStatus('error', '屏幕OCR未识别到文字，当前页面可能不含可见文本');
+      return null;
     }
-
-    const data = await response.json();
-    const text = data.choices?.[0]?.message?.content?.trim();
-
-    if (!text) throw new Error('AI未返回文字内容，请重试');
 
     return {
       title: tab.title || '屏幕OCR',
@@ -755,11 +724,7 @@ async function captureAndOcr(tab) {
       truncated: false
     };
   } catch (err) {
-    if (err.name === 'AbortError') {
-      showStatus('error', '屏幕OCR请求超时（60秒），请检查网络或API服务');
-    } else {
-      showStatus('error', '屏幕OCR失败：' + (err.message || '未知错误'));
-    }
+    showStatus('error', '屏幕OCR失败：' + (err.message || '未知错误'));
     return null;
   }
 }
@@ -768,7 +733,7 @@ function handleToggleScreenOcr() {
   state.screenOcr = !state.screenOcr;
   updateScreenOcrUI(state.screenOcr);
   if (state.screenOcr) {
-    showStatus('success', '屏幕OCR已开启——截取可见页面通过AI多模态识别文字，需多模态模型');
+    showStatus('success', '屏幕OCR已开启——截取可见页面用本地PP-OCRv5模型识别，完全离线');
   } else {
     showStatus('success', '已切换为标准DOM提取模式');
   }
