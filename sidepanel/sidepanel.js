@@ -37,8 +37,8 @@ const els = {
 
 /* ========== 初始化 ========== */
 document.addEventListener('DOMContentLoaded', async () => {
+  bindEvents();  // 先绑定事件，确保按钮始终可点击
   await loadApiConfig();
-  bindEvents();
   checkReaderState();
   checkSidebarAdaptState();
 });
@@ -101,9 +101,15 @@ async function handleQuickAnalyze() {
     const action = deep ? 'deepExtract' : 'extractContent';
     let response;
     try {
-      response = await requestExtract(tab, action);
+      response = await chrome.tabs.sendMessage(tab.id, { action: action });
     } catch {
-      response = null;
+      // content.js 未注入，注入后重试
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+      try {
+        response = await chrome.tabs.sendMessage(tab.id, { action: action });
+      } catch {
+        response = null;
+      }
     }
 
     if (!response || !response.success) {
@@ -133,16 +139,6 @@ async function handleQuickAnalyze() {
   }
 }
 
-/** 向页面发送提取请求，失败时尝试注入 content.js 后重试 */
-async function requestExtract(tab, action) {
-  try {
-    return await chrome.tabs.sendMessage(tab.id, { action });
-  } catch {
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
-    return await chrome.tabs.sendMessage(tab.id, { action });
-  }
-}
-
 /* ========== 读取页面内容 ========== */
 async function handleReadPage() {
   const deep = state.deepExtract;
@@ -156,10 +152,16 @@ async function handleReadPage() {
     const action = deep ? 'deepExtract' : 'extractContent';
     let response;
     try {
-      response = await requestExtract(tab, action);
+      response = await chrome.tabs.sendMessage(tab.id, { action: action });
     } catch {
-      showStatus('error', '无法读取页面内容，请确认当前页面不是系统页面或扩展页面');
-      return;
+      // content.js 未注入，注入后重试
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+      try {
+        response = await chrome.tabs.sendMessage(tab.id, { action: action });
+      } catch {
+        showStatus('error', '无法读取页面内容，请确认当前页面不是系统页面或扩展页面');
+        return;
+      }
     }
 
     if (!response || !response.success) {
