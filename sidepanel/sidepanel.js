@@ -4,7 +4,7 @@ const state = {
   apiConfig: null,       // API 配置
   images: [],            // 检测到的图片信息
   isLoading: false,      // 是否正在请求中
-  deepExtract: false      // 深度提取模式（滚动触发懒加载 + iframe + 字幕）
+  screenOcr: false        // 屏幕OCR模式：截图可见区域 → 本地OCR识别文字
 };
 
 /* ========== DOM 元素引用 ========== */
@@ -17,8 +17,8 @@ const els = {
   readerStatus: document.getElementById('readerStatus'),
   sidebarAdaptToggleBtn: document.getElementById('sidebarAdaptToggleBtn'),
   sidebarAdaptStatus: document.getElementById('sidebarAdaptStatus'),
-  deepExtractToggleBtn: document.getElementById('deepExtractToggleBtn'),
-  deepExtractStatus: document.getElementById('deepExtractStatus'),
+  screenOcrToggleBtn: document.getElementById('screenOcrToggleBtn'),
+  screenOcrStatus: document.getElementById('screenOcrStatus'),
   ocrRadios: document.getElementsByName('ocrMode'),
   toolsToggleBtn: document.getElementById('toolsToggleBtn'),
   toolsArrow: document.getElementById('toolsArrow'),
@@ -69,7 +69,7 @@ function bindEvents() {
   els.settingsBtn.addEventListener('click', openSettings);
   els.readerToggleBtn.addEventListener('click', handleToggleReaderMode);
   els.sidebarAdaptToggleBtn.addEventListener('click', handleToggleSidebarAdapt);
-  els.deepExtractToggleBtn.addEventListener('click', handleToggleDeepExtract);
+  els.screenOcrToggleBtn.addEventListener('click', handleToggleScreenOcr);
   els.toolsToggleBtn.addEventListener('click', toggleToolsPanel);
   els.toggleContent.addEventListener('click', toggleContentPreview);
   els.copyBtn.addEventListener('click', copyResponse);
@@ -92,42 +92,41 @@ async function handleQuickAnalyze() {
   els.sendBtn.disabled = true;
 
   try {
-    // 第1步：提取正文
-    const deep = state.deepExtract;
-    showStatus('loading', deep ? '正在深度提取（滚动页面触发懒加载）...' : '正在提取页面内容...');
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab) { showStatus('error', '无法获取当前标签页'); return; }
 
-    const action = deep ? 'deepExtract' : 'extractContent';
-    let response;
-    try {
-      response = await chrome.tabs.sendMessage(tab.id, { action: action });
-    } catch {
-      // content.js 未注入，注入后重试
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
-      try {
-        response = await chrome.tabs.sendMessage(tab.id, { action: action });
-      } catch {
-        response = null;
-      }
-    }
-
-    if (!response || !response.success) {
-      showStatus('error', response?.error || '内容提取失败，请刷新后重试');
-      return;
-    }
-
-    state.pageData = response.data;
-    updatePageInfo();
-
-    // 第2步：OCR 模式下检测图片
-    if (getOcrMode() !== 'off') {
-      await detectPageImages(tab);
+    // 第1步：提取正文
+    if (state.screenOcr) {
+      // 屏幕OCR模式：截图 + 本地OCR
+      showStatus('loading', '正在截取屏幕并加载本地OCR引擎...');
+      const ocrResult = await captureAndOcr(tab);
+      if (!ocrResult) return; // 错误已在 captureAndOcr 中显示
+      state.pageData = ocrResult;
     } else {
-      state.images = [];
+      // 标准DOM提取
+      showStatus('loading', '正在提取页面内容...');
+      let response;
+      try {
+        response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
+      } catch {
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+        try {
+          response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
+        } catch {
+          response = null;
+        }
+      }
+      if (!response || !response.success) {
+        showStatus('error', response?.error || '内容提取失败，请刷新后重试');
+        return;
+      }
+      state.pageData = response.data;
     }
 
-    // 第3步：直接发送给 AI
+    updatePageInfo();
+    state.images = [];  // 屏幕OCR模式下不做图片检测
+
+    // 第2步：发送给 AI
     await handleSendToAI();
 
   } catch (err) {
@@ -141,45 +140,43 @@ async function handleQuickAnalyze() {
 
 /* ========== 读取页面内容 ========== */
 async function handleReadPage() {
-  const deep = state.deepExtract;
-  showStatus('loading', deep ? '正在深度提取（滚动页面触发懒加载）...' : '正在提取页面内容...');
   els.readPageBtn.disabled = true;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab) { showStatus('error', '无法获取当前标签页'); return; }
 
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab) { showStatus('error', '无法获取当前标签页'); return; }
-
-    const action = deep ? 'deepExtract' : 'extractContent';
-    let response;
-    try {
-      response = await chrome.tabs.sendMessage(tab.id, { action: action });
-    } catch {
-      // content.js 未注入，注入后重试
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+    if (state.screenOcr) {
+      // 屏幕OCR模式
+      showStatus('loading', '正在截取屏幕并加载本地OCR引擎...');
+      const ocrResult = await captureAndOcr(tab);
+      if (!ocrResult) return;
+      state.pageData = ocrResult;
+    } else {
+      // 标准DOM提取
+      showStatus('loading', '正在提取页面内容...');
+      let response;
       try {
-        response = await chrome.tabs.sendMessage(tab.id, { action: action });
+        response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
       } catch {
-        showStatus('error', '无法读取页面内容，请确认当前页面不是系统页面或扩展页面');
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+        try {
+          response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
+        } catch {
+          showStatus('error', '无法读取页面内容，请确认当前页面不是系统页面或扩展页面');
+          return;
+        }
+      }
+      if (!response || !response.success) {
+        showStatus('error', response?.error || '内容提取失败，请刷新页面后重试');
         return;
       }
+      state.pageData = response.data;
     }
 
-    if (!response || !response.success) {
-      showStatus('error', response?.error || '内容提取失败，请刷新页面后重试');
-      return;
-    }
-
-    state.pageData = response.data;
     updatePageInfo();
     els.sendBtn.disabled = false;
+    state.images = [];
     showStatus('success', `已提取 ${state.pageData.length} 个字符`);
-
-    // OCR 模式下同步检测图片
-    if (getOcrMode() !== 'off') {
-      await detectPageImages(tab);
-    } else {
-      state.images = [];
-    }
   } finally {
     els.readPageBtn.disabled = false;
   }
@@ -674,28 +671,65 @@ function updateSidebarAdaptUI(active) {
   }
 }
 
-/* ========== 深度提取 ========== */
-function handleToggleDeepExtract() {
-  state.deepExtract = !state.deepExtract;
-  updateDeepExtractUI(state.deepExtract);
-  if (state.deepExtract) {
-    showStatus('success', '深度提取已开启——将滚动页面触发懒加载、提取iframe和视频字幕');
-  } else {
-    showStatus('success', '已切换为标准提取模式');
+/* ========== 屏幕OCR ========== */
+
+/** 截取当前标签页可见区域，用本地OCR提取文字 */
+async function captureAndOcr(tab) {
+  try {
+    // 截取可见区域
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 85 });
+    if (!dataUrl) {
+      showStatus('error', '屏幕截图失败，请确认当前页面不是系统页面');
+      return null;
+    }
+
+    // 加载本地OCR引擎
+    const worker = await initTesseract();
+
+    // 执行识别
+    showStatus('loading', '正在识别屏幕文字...');
+    const { data } = await worker.recognize(dataUrl);
+    const text = data.text.trim();
+
+    if (!text) {
+      showStatus('error', '屏幕OCR未识别到文字，当前页面可能不含可见文本');
+      return null;
+    }
+
+    return {
+      title: tab.title || '屏幕OCR',
+      url: tab.url || '',
+      content: text,
+      length: text.length,
+      truncated: false
+    };
+  } catch (err) {
+    showStatus('error', '屏幕OCR失败：' + (err.message || '未知错误'));
+    return null;
   }
 }
 
-function updateDeepExtractUI(active) {
-  if (active) {
-    els.deepExtractStatus.textContent = '深度模式';
-    els.deepExtractStatus.className = 'reader-status on';
-    els.deepExtractToggleBtn.textContent = '关闭';
-    els.deepExtractToggleBtn.className = 'btn-reader-on';
+function handleToggleScreenOcr() {
+  state.screenOcr = !state.screenOcr;
+  updateScreenOcrUI(state.screenOcr);
+  if (state.screenOcr) {
+    showStatus('success', '屏幕OCR已开启——截取可见页面用本地OCR识别文字，无需DOM提取');
   } else {
-    els.deepExtractStatus.textContent = '标准模式';
-    els.deepExtractStatus.className = 'reader-status off';
-    els.deepExtractToggleBtn.textContent = '开启';
-    els.deepExtractToggleBtn.className = 'btn-reader-off';
+    showStatus('success', '已切换为标准DOM提取模式');
+  }
+}
+
+function updateScreenOcrUI(active) {
+  if (active) {
+    els.screenOcrStatus.textContent = 'OCR模式';
+    els.screenOcrStatus.className = 'reader-status on';
+    els.screenOcrToggleBtn.textContent = '关闭';
+    els.screenOcrToggleBtn.className = 'btn-reader-on';
+  } else {
+    els.screenOcrStatus.textContent = '标准模式';
+    els.screenOcrStatus.className = 'reader-status off';
+    els.screenOcrToggleBtn.textContent = '开启';
+    els.screenOcrToggleBtn.className = 'btn-reader-off';
   }
 }
 
