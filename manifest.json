@@ -5,6 +5,9 @@
   "description": "读取网页内容并通过AI进行分析，以小窗形式显示回复",
   "permissions": ["sidePanel", "storage", "activeTab", "scripting"],
   "host_permissions": ["<all_urls>"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; connect-src *; img-src * data:;"
+  },
   "side_panel": {
     "default_path": "sidepanel/sidepanel.html"
   },

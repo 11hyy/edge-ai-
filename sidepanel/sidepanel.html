@@ -62,12 +62,23 @@
         <span id="toolsArrow" class="tools-arrow">▸</span>
       </button>
       <div id="toolsBody" class="tools-body collapsed">
-        <div class="ocr-toggle">
-          <label class="toggle-label">
-            <input type="checkbox" id="ocrCheckbox">
-            <span class="toggle-text">识别图片文字</span>
-          </label>
-          <span class="toggle-hint">将正文区图片发给AI提取其中文字</span>
+        <div class="ocr-section">
+          <div class="ocr-label">识别图片文字</div>
+          <div class="ocr-options">
+            <label class="ocr-radio">
+              <input type="radio" name="ocrMode" value="off" checked>
+              <span>关闭</span>
+            </label>
+            <label class="ocr-radio">
+              <input type="radio" name="ocrMode" value="local">
+              <span>本地OCR</span>
+            </label>
+            <label class="ocr-radio">
+              <input type="radio" name="ocrMode" value="ai">
+              <span>AI识别</span>
+            </label>
+          </div>
+          <span class="toggle-hint">本地OCR：离线提取图中文字后发给纯文本模型；AI识别：直接交给多模态模型</span>
         </div>
         <div class="reader-section">
           <span class="reader-label">阅读模式</span>

@@ -312,30 +312,46 @@ function isContentElement(el) {
 /** 定位正文区域内的有效图片，返回 src 列表供后续 base64 转换 */
 function detectImages() {
   const mainEl = findMainContentArea() || document.body;
-  const imgs = mainEl.querySelectorAll('img');
+  const imgs = mainEl.querySelectorAll('img, picture img');
   const result = [];
 
   for (const img of imgs) {
-    // 过滤太小或不可见的图
-    if (img.naturalWidth < 80 || img.naturalHeight < 80) continue;
-    if (img.clientWidth === 0 || img.clientHeight === 0) continue;
+    // ── 解析真实图片 URL（处理懒加载）──
+    let src = (img.src || '').trim();
+    if (!src || src.startsWith('data:image/svg') || src.startsWith('data:image/gif;base64')) {
+      // 尝试懒加载属性
+      src = (img.getAttribute('data-src')
+          || img.getAttribute('data-original')
+          || img.getAttribute('data-lazy-src')
+          || img.getAttribute('data-url')
+          || img.getAttribute('srcset')?.split(',')[0]?.trim()?.split(' ')[0]
+          || '').trim();
+    }
+    if (!src) continue;
 
-    const src = (img.src || img.getAttribute('data-src') || '').trim();
-    if (!src || src.startsWith('data:image/svg')) continue;
+    // 过滤 SVG 占位和 data URI 小图
+    if (src.startsWith('data:image/svg')) continue;
 
-    // 过滤明显是图标/头像的图
+    // 过滤太小或不可见的图（懒加载图可能 naturalWidth=0，跳过尺寸检查）
+    const isLazyLoaded = img.naturalWidth === 0;
+    if (!isLazyLoaded) {
+      if (img.naturalWidth < 80 || img.naturalHeight < 80) continue;
+      if (img.clientWidth < 20 || img.clientHeight < 20) continue;
+    }
+
+    // 过滤图标/头像/装饰图
     const low = src.toLowerCase();
-    if (/[/.](icon|logo|avatar|emoji|favicon)[/.]/.test(low)) continue;
-    if (/(\b|[-_])(icon|avatar|logo)(\b|[-_])/.test(low)) continue;
+    if (/[/.](icon|logo|avatar|emoji|favicon|pixel)[/.]/.test(low)) continue;
+    if (/(\b|[-_])(icon|avatar|logo|spacer|blank)(\b|[-_])/.test(low)) continue;
 
     // 超大图标记（> 4MP），后续 resize 处理
-    const tooLarge = img.naturalWidth * img.naturalHeight > 4000000;
+    const tooLarge = !isLazyLoaded && img.naturalWidth * img.naturalHeight > 4000000;
 
     result.push({
       src: src,
       alt: (img.alt || '').trim(),
-      width: img.naturalWidth,
-      height: img.naturalHeight,
+      width: img.naturalWidth || 0,
+      height: img.naturalHeight || 0,
       tooLarge: tooLarge
     });
 

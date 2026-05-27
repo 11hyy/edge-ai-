@@ -2,3 +2,58 @@
 chrome.action.onClicked.addListener((tab) => {
   chrome.sidePanel.open({ windowId: tab.windowId });
 });
+
+// 图片抓取代理 —— 利用扩展权限绕过 CORS
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.action === 'fetchImage') {
+    fetchImageAsBase64(request.url).then(sendResponse);
+    return true; // 异步响应
+  }
+});
+
+async function fetchImageAsBase64(url) {
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+
+    // > 2MB 的图不传（避免 API 拒绝大 body）
+    if (blob.size > 2 * 1024 * 1024) {
+      return await compressImage(blob);
+    }
+
+    return await blobToDataUrl(blob);
+  } catch {
+    return null;
+  }
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(reader.result);
+    reader.readAsDataURL(blob);
+  });
+}
+
+// 后台 Canvas 压缩（OffscreenCanvas 不可用时降级）
+async function compressImage(blob) {
+  try {
+    // 尝试使用 OffscreenCanvas
+    const bmp = await createImageBitmap(blob);
+    const maxDim = 1280;
+    let w = bmp.width, h = bmp.height;
+    if (w > maxDim || h > maxDim) {
+      const ratio = maxDim / Math.max(w, h);
+      w = Math.round(w * ratio);
+      h = Math.round(h * ratio);
+    }
+    const offscreen = new OffscreenCanvas(w, h);
+    const ctx = offscreen.getContext('2d');
+    ctx.drawImage(bmp, 0, 0, w, h);
+    const compressed = await offscreen.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
+    return await blobToDataUrl(compressed);
+  } catch {
+    return null; // 无法压缩则丢弃
+  }
+}
