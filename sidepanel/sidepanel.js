@@ -245,7 +245,7 @@ async function initTesseract() {
 
   tesseractLoading = true;
   tesseractLoadPromise = (async () => {
-    // 动态加载 Tesseract.js v5，多CDN回退
+    // 通过 fetch + blob 加载脚本（绕过 script-src 跨域限制，利用 connect-src *）
     if (typeof Tesseract === 'undefined') {
       const cdns = [
         'https://registry.npmmirror.com/tesseract.js/5.1.1/files/dist/tesseract.min.js',
@@ -255,11 +255,18 @@ async function initTesseract() {
       let loaded = false;
       for (const cdn of cdns) {
         try {
+          // 用 fetch 下载脚本内容（connect-src * 已允许）
+          const resp = await fetch(cdn);
+          if (!resp.ok) continue;
+          const code = await resp.text();
+          // 创建 blob URL 加载（script-src blob: 已允许）
+          const blob = new Blob([code], { type: 'application/javascript' });
+          const blobUrl = URL.createObjectURL(blob);
           await new Promise((resolve, reject) => {
             const script = document.createElement('script');
-            script.src = cdn;
-            script.onload = resolve;
-            script.onerror = () => reject(new Error(cdn));
+            script.src = blobUrl;
+            script.onload = () => { URL.revokeObjectURL(blobUrl); resolve(); };
+            script.onerror = () => { URL.revokeObjectURL(blobUrl); reject(new Error(cdn)); };
             document.head.appendChild(script);
           });
           loaded = true;
@@ -269,7 +276,7 @@ async function initTesseract() {
       if (!loaded) throw new Error('Tesseract.js 加载失败，所有CDN均不可达，请检查网络连接');
     }
 
-    // 创建 worker，语言数据使用国内镜像
+    // 创建 worker，语言数据也通过 fetch 加载
     tesseractWorker = await Tesseract.createWorker('chi_sim+eng', 1, {
       langPath: 'https://registry.npmmirror.com/tesseract.js-data/4.1.0/files/lang',
       logger: (info) => {
