@@ -14,6 +14,8 @@ const els = {
   settingsBtn: document.getElementById('settingsBtn'),
   readerToggleBtn: document.getElementById('readerToggleBtn'),
   readerStatus: document.getElementById('readerStatus'),
+  sidebarAdaptToggleBtn: document.getElementById('sidebarAdaptToggleBtn'),
+  sidebarAdaptStatus: document.getElementById('sidebarAdaptStatus'),
   ocrRadios: document.getElementsByName('ocrMode'),
   toolsToggleBtn: document.getElementById('toolsToggleBtn'),
   toolsArrow: document.getElementById('toolsArrow'),
@@ -35,6 +37,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   await loadApiConfig();
   bindEvents();
   checkReaderState();
+  checkSidebarAdaptState();
 });
 
 async function loadApiConfig() {
@@ -62,6 +65,7 @@ function bindEvents() {
   els.sendBtn.addEventListener('click', handleSendToAI);
   els.settingsBtn.addEventListener('click', openSettings);
   els.readerToggleBtn.addEventListener('click', handleToggleReaderMode);
+  els.sidebarAdaptToggleBtn.addEventListener('click', handleToggleSidebarAdapt);
   els.toolsToggleBtn.addEventListener('click', toggleToolsPanel);
   els.toggleContent.addEventListener('click', toggleContentPreview);
   els.copyBtn.addEventListener('click', copyResponse);
@@ -597,6 +601,62 @@ function updateReaderUI(active) {
     els.readerStatus.className = 'reader-status off';
     els.readerToggleBtn.textContent = '开启';
     els.readerToggleBtn.className = 'btn-reader-off';
+  }
+}
+
+/* ========== 侧边栏适配 ========== */
+async function handleToggleSidebarAdapt() {
+  els.sidebarAdaptToggleBtn.disabled = true;
+
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab) return;
+
+    let response;
+    try {
+      response = await chrome.tabs.sendMessage(tab.id, { action: 'toggleSidebarAdapt' });
+    } catch {
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+      try {
+        response = await chrome.tabs.sendMessage(tab.id, { action: 'toggleSidebarAdapt' });
+      } catch {
+        showStatus('error', '侧边栏适配切换失败');
+        return;
+      }
+    }
+
+    if (response && response.mode === 'on') {
+      updateSidebarAdaptUI(true);
+      showStatus('success', '侧边栏适配已开启，页面内容已左移避免遮挡');
+    } else if (response && response.mode === 'off') {
+      updateSidebarAdaptUI(false);
+      showStatus('success', '侧边栏适配已关闭，页面已恢复');
+    }
+  } finally {
+    els.sidebarAdaptToggleBtn.disabled = false;
+  }
+}
+
+async function checkSidebarAdaptState() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab) return;
+    const response = await chrome.tabs.sendMessage(tab.id, { action: 'getSidebarAdaptState' }).catch(() => null);
+    if (response) updateSidebarAdaptUI(response.active);
+  } catch { /* 忽略 */ }
+}
+
+function updateSidebarAdaptUI(active) {
+  if (active) {
+    els.sidebarAdaptStatus.textContent = '已开启';
+    els.sidebarAdaptStatus.className = 'reader-status on';
+    els.sidebarAdaptToggleBtn.textContent = '关闭';
+    els.sidebarAdaptToggleBtn.className = 'btn-reader-on';
+  } else {
+    els.sidebarAdaptStatus.textContent = '未开启';
+    els.sidebarAdaptStatus.className = 'reader-status off';
+    els.sidebarAdaptToggleBtn.textContent = '开启';
+    els.sidebarAdaptToggleBtn.className = 'btn-reader-off';
   }
 }
 

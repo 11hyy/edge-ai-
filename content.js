@@ -8,6 +8,10 @@ let readerModeActive = false;
 let readerStyleEl = null;
 const readerHiddenEls = [];
 
+// ==================== 侧边栏适配状态 ====================
+let sidebarAdaptActive = false;
+let sidebarAdaptStyleEl = null;
+
 // ==================== 正文提取 ====================
 
 function extractContent() {
@@ -307,6 +311,39 @@ function isContentElement(el) {
   return false;
 }
 
+// ==================== 侧边栏适配 ====================
+
+function enableSidebarAdapt() {
+  if (sidebarAdaptActive) return { success: false, message: '侧边栏适配已开启' };
+
+  const css = `
+    html {
+      margin-right: 400px !important;
+    }
+  `;
+
+  sidebarAdaptStyleEl = document.createElement('style');
+  sidebarAdaptStyleEl.id = '__ai_sidebar_adapt__';
+  sidebarAdaptStyleEl.textContent = css;
+  document.head.appendChild(sidebarAdaptStyleEl);
+
+  sidebarAdaptActive = true;
+  return { success: true, mode: 'on' };
+}
+
+function disableSidebarAdapt() {
+  if (!sidebarAdaptActive) return { success: false, message: '侧边栏适配未开启' };
+
+  if (sidebarAdaptStyleEl) { sidebarAdaptStyleEl.remove(); sidebarAdaptStyleEl = null; }
+
+  sidebarAdaptActive = false;
+  return { success: true, mode: 'off' };
+}
+
+function toggleSidebarAdapt() {
+  return sidebarAdaptActive ? disableSidebarAdapt() : enableSidebarAdapt();
+}
+
 // ==================== 图片检测（OCR 前置） ====================
 
 /** 定位正文区域内的有效图片，返回 src 列表供后续 base64 转换 */
@@ -376,6 +413,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
   if (request.action === 'getReaderState') {
     sendResponse({ active: readerModeActive });
+  }
+
+  if (request.action === 'toggleSidebarAdapt') {
+    try { sendResponse(toggleSidebarAdapt()); }
+    catch (err) { sendResponse({ success: false, error: '侧边栏适配切换失败：' + err.message }); }
+  }
+
+  if (request.action === 'getSidebarAdaptState') {
+    sendResponse({ active: sidebarAdaptActive });
   }
 
   if (request.action === 'detectImages') {
