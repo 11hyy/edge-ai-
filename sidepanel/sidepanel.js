@@ -3,7 +3,8 @@ const state = {
   pageData: null,        // 当前提取的页面数据
   apiConfig: null,       // API 配置
   images: [],            // 检测到的图片信息
-  isLoading: false       // 是否正在请求中
+  isLoading: false,      // 是否正在请求中
+  deepExtract: false      // 深度提取模式（滚动触发懒加载 + iframe + 字幕）
 };
 
 /* ========== DOM 元素引用 ========== */
@@ -16,6 +17,8 @@ const els = {
   readerStatus: document.getElementById('readerStatus'),
   sidebarAdaptToggleBtn: document.getElementById('sidebarAdaptToggleBtn'),
   sidebarAdaptStatus: document.getElementById('sidebarAdaptStatus'),
+  deepExtractToggleBtn: document.getElementById('deepExtractToggleBtn'),
+  deepExtractStatus: document.getElementById('deepExtractStatus'),
   ocrRadios: document.getElementsByName('ocrMode'),
   toolsToggleBtn: document.getElementById('toolsToggleBtn'),
   toolsArrow: document.getElementById('toolsArrow'),
@@ -66,6 +69,7 @@ function bindEvents() {
   els.settingsBtn.addEventListener('click', openSettings);
   els.readerToggleBtn.addEventListener('click', handleToggleReaderMode);
   els.sidebarAdaptToggleBtn.addEventListener('click', handleToggleSidebarAdapt);
+  els.deepExtractToggleBtn.addEventListener('click', handleToggleDeepExtract);
   els.toolsToggleBtn.addEventListener('click', toggleToolsPanel);
   els.toggleContent.addEventListener('click', toggleContentPreview);
   els.copyBtn.addEventListener('click', copyResponse);
@@ -89,16 +93,17 @@ async function handleQuickAnalyze() {
 
   try {
     // 第1步：提取正文
-    showStatus('loading', '正在提取页面内容...');
+    const deep = state.deepExtract;
+    showStatus('loading', deep ? '正在深度提取（滚动页面触发懒加载）...' : '正在提取页面内容...');
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab) { showStatus('error', '无法获取当前标签页'); return; }
 
+    const action = deep ? 'deepExtract' : 'extractContent';
     let response;
     try {
-      response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
+      response = await requestExtract(tab, action);
     } catch {
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
-      response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' }).catch(() => null);
+      response = null;
     }
 
     if (!response || !response.success) {
@@ -128,26 +133,33 @@ async function handleQuickAnalyze() {
   }
 }
 
+/** 向页面发送提取请求，失败时尝试注入 content.js 后重试 */
+async function requestExtract(tab, action) {
+  try {
+    return await chrome.tabs.sendMessage(tab.id, { action });
+  } catch {
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+    return await chrome.tabs.sendMessage(tab.id, { action });
+  }
+}
+
 /* ========== 读取页面内容 ========== */
 async function handleReadPage() {
-  showStatus('loading', '正在提取页面内容...');
+  const deep = state.deepExtract;
+  showStatus('loading', deep ? '正在深度提取（滚动页面触发懒加载）...' : '正在提取页面内容...');
   els.readPageBtn.disabled = true;
 
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab) { showStatus('error', '无法获取当前标签页'); return; }
 
+    const action = deep ? 'deepExtract' : 'extractContent';
     let response;
     try {
-      response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
+      response = await requestExtract(tab, action);
     } catch {
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
-      try {
-        response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
-      } catch {
-        showStatus('error', '无法读取页面内容，请确认当前页面不是系统页面或扩展页面');
-        return;
-      }
+      showStatus('error', '无法读取页面内容，请确认当前页面不是系统页面或扩展页面');
+      return;
     }
 
     if (!response || !response.success) {
@@ -657,6 +669,31 @@ function updateSidebarAdaptUI(active) {
     els.sidebarAdaptStatus.className = 'reader-status off';
     els.sidebarAdaptToggleBtn.textContent = '开启';
     els.sidebarAdaptToggleBtn.className = 'btn-reader-off';
+  }
+}
+
+/* ========== 深度提取 ========== */
+function handleToggleDeepExtract() {
+  state.deepExtract = !state.deepExtract;
+  updateDeepExtractUI(state.deepExtract);
+  if (state.deepExtract) {
+    showStatus('success', '深度提取已开启——将滚动页面触发懒加载、提取iframe和视频字幕');
+  } else {
+    showStatus('success', '已切换为标准提取模式');
+  }
+}
+
+function updateDeepExtractUI(active) {
+  if (active) {
+    els.deepExtractStatus.textContent = '深度模式';
+    els.deepExtractStatus.className = 'reader-status on';
+    els.deepExtractToggleBtn.textContent = '关闭';
+    els.deepExtractToggleBtn.className = 'btn-reader-on';
+  } else {
+    els.deepExtractStatus.textContent = '标准模式';
+    els.deepExtractStatus.className = 'reader-status off';
+    els.deepExtractToggleBtn.textContent = '开启';
+    els.deepExtractToggleBtn.className = 'btn-reader-off';
   }
 }
 

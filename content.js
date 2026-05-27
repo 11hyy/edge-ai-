@@ -14,21 +14,28 @@ let sidebarAdaptStyleEl = null;
 
 // ==================== 正文提取 ====================
 
-function extractContent() {
+function extractContent(options = {}) {
+  // 1. 优先匹配语义化标签
   const semanticSelectors = [
     'article', '[role="main"]', 'main',
     '.post-content', '.article-content', '.entry-content',
-    '.post-body', '#article-content', '.markdown-body'
+    '.post-body', '#article-content', '.markdown-body',
+    // 学习通/超星平台常见容器
+    '.ans-cc', '.ans-attach-ct', '.course-list', '.chapter-content',
+    '.prevNewDetail', '.timu', '.mark', '.markup', '.Edu_content',
+    // 通用 MOOC 平台
+    '.courseware', '.lesson-content', '.video-desc', '.tab-content'
   ];
 
   for (const selector of semanticSelectors) {
     const el = document.querySelector(selector);
     if (el) {
       const text = extractTextFromElement(el);
-      if (text.length > 200) return buildResult(text);
+      if (text.length > 100) return buildResult(text);
     }
   }
 
+  // 2. 通用容器
   const generalSelectors = [
     '.content', '#content', '.post', '.article',
     '.main-content', '#main-content', '.page-content'
@@ -42,14 +49,92 @@ function extractContent() {
     }
   }
 
+  // 3. 文本密度算法定位正文区
   const mainEl = findMainContentArea();
   if (mainEl) {
     const text = extractTextFromElement(mainEl);
     if (text.length > 100) return buildResult(text);
   }
 
+  // 4. 全文兜底
   const text = extractTextFromElement(document.body);
   return buildResult(text);
+}
+
+/** 深度提取：先滚动页面触发懒加载，再提取全文 + iframe + 视频字幕 */
+async function deepExtractContent() {
+  const origY = window.scrollY;
+  const origX = window.scrollX;
+
+  // 滚动触发懒加载
+  const totalHeight = Math.max(
+    document.body.scrollHeight,
+    document.documentElement.scrollHeight
+  );
+  const step = Math.floor(Math.min(window.innerHeight * 0.6, 500));
+
+  for (let y = 0; y < totalHeight; y += step) {
+    window.scrollTo(0, y);
+    await new Promise(r => setTimeout(r, 500));
+  }
+
+  // 恢复原位
+  window.scrollTo(origX, origY);
+
+  // 等待可能的 AJAX 回调完成
+  await new Promise(r => setTimeout(r, 300));
+
+  // 合并提取：正文 + iframe + 视频字幕
+  let allText = extractContent().content;
+
+  const iframeText = extractIframeContent();
+  if (iframeText) allText += '\n\n[iframe内容]\n' + iframeText;
+
+  const subtitleText = extractVideoSubtitles();
+  if (subtitleText) allText += '\n\n[视频字幕]\n' + subtitleText;
+
+  return buildResult(allText);
+}
+
+/** 提取同源 iframe 内的文本内容 */
+function extractIframeContent() {
+  const iframes = document.querySelectorAll('iframe');
+  const parts = [];
+
+  for (const iframe of iframes) {
+    try {
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      if (!doc) continue;
+      const text = extractTextFromElement(doc.body);
+      if (text.length > 50) parts.push(text);
+    } catch {
+      // 跨域 iframe 无法访问，跳过
+    }
+  }
+
+  return parts.join('\n');
+}
+
+/** 提取视频字幕轨道文本（<track> 元素的文本内容） */
+function extractVideoSubtitles() {
+  const tracks = document.querySelectorAll('video track, audio track');
+  const texts = [];
+
+  for (const track of tracks) {
+    // 尝试从 track 元素获取已加载的字幕文本
+    if (track.track && track.track.cues) {
+      const cues = [];
+      for (let i = 0; i < track.track.cues.length; i++) {
+        const cue = track.track.cues[i];
+        if (cue.text) cues.push(cue.text);
+      }
+      if (cues.length > 0) {
+        texts.push(`[${track.label || track.kind || '字幕'}]：${cues.join(' ')}`);
+      }
+    }
+  }
+
+  return texts.join('\n');
 }
 
 function findMainContentArea() {
@@ -404,6 +489,13 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'extractContent') {
     try { sendResponse({ success: true, data: extractContent() }); }
     catch (err) { sendResponse({ success: false, error: '提取失败：' + err.message }); }
+  }
+
+  if (request.action === 'deepExtract') {
+    deepExtractContent()
+      .then(data => sendResponse({ success: true, data }))
+      .catch(err => sendResponse({ success: false, error: '深度提取失败：' + err.message }));
+    return true; // 异步响应
   }
 
   if (request.action === 'toggleReaderMode') {
