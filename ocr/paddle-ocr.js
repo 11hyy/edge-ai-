@@ -20,7 +20,7 @@ class PaddleOCR {
     // 动态导入 ONNX Runtime Web ESM（避免 unsafe-eval CSP 限制）
     if (!ortModule) {
       report('加载推理引擎(ORT Web)...');
-      ortModule = await import(basePath + 'ort.all.min.mjs');
+      ortModule = await import(basePath + 'ort.wasm.bundle.min.mjs');
     }
     const ort = ortModule.default || ortModule;
 
