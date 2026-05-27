@@ -62,33 +62,15 @@
         <span id="toolsArrow" class="tools-arrow">▸</span>
       </button>
       <div id="toolsBody" class="tools-body collapsed">
-        <div class="ocr-section">
-          <div class="ocr-label">识别图片文字</div>
-          <div class="ocr-options">
-            <label class="ocr-radio">
-              <input type="radio" name="ocrMode" value="off" checked>
-              <span>关闭</span>
-            </label>
-            <label class="ocr-radio">
-              <input type="radio" name="ocrMode" value="local">
-              <span>本地OCR</span>
-            </label>
-            <label class="ocr-radio">
-              <input type="radio" name="ocrMode" value="ai">
-              <span>AI识别</span>
-            </label>
-          </div>
-          <span class="toggle-hint">本地OCR：离线提取图中文字后发给纯文本模型；AI识别：直接交给多模态模型</span>
+        <div class="reader-section">
+          <span class="reader-label">屏幕OCR</span>
+          <span id="screenOcrStatus" class="reader-status off">标准模式</span>
+          <button id="screenOcrToggleBtn" class="btn-reader-off">开启</button>
         </div>
         <div class="reader-section">
           <span class="reader-label">阅读模式</span>
           <span id="readerStatus" class="reader-status off">未开启</span>
           <button id="readerToggleBtn" class="btn-reader-off">开启</button>
-        </div>
-        <div class="reader-section">
-          <span class="reader-label">屏幕OCR</span>
-          <span id="screenOcrStatus" class="reader-status off">标准模式</span>
-          <button id="screenOcrToggleBtn" class="btn-reader-off">开启</button>
         </div>
         <div class="reader-section">
           <span class="reader-label">侧边栏适配</span>

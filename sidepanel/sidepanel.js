@@ -2,9 +2,8 @@
 const state = {
   pageData: null,        // 当前提取的页面数据
   apiConfig: null,       // API 配置
-  images: [],            // 检测到的图片信息
   isLoading: false,      // 是否正在请求中
-  screenOcr: false        // 屏幕OCR模式：截图可见区域 → 本地OCR识别文字
+  screenOcr: false       // 屏幕OCR模式：截图可见区域 → PaddleOCR本地识别
 };
 
 /* ========== DOM 元素引用 ========== */
@@ -19,7 +18,6 @@ const els = {
   sidebarAdaptStatus: document.getElementById('sidebarAdaptStatus'),
   screenOcrToggleBtn: document.getElementById('screenOcrToggleBtn'),
   screenOcrStatus: document.getElementById('screenOcrStatus'),
-  ocrRadios: document.getElementsByName('ocrMode'),
   toolsToggleBtn: document.getElementById('toolsToggleBtn'),
   toolsArrow: document.getElementById('toolsArrow'),
   toolsBody: document.getElementById('toolsBody'),
@@ -124,7 +122,6 @@ async function handleQuickAnalyze() {
     }
 
     updatePageInfo();
-    state.images = [];  // 屏幕OCR模式下不做图片检测
 
     // 第2步：发送给 AI
     await handleSendToAI();
@@ -175,32 +172,10 @@ async function handleReadPage() {
 
     updatePageInfo();
     els.sendBtn.disabled = false;
-    state.images = [];
     showStatus('success', `已提取 ${state.pageData.length} 个字符`);
   } finally {
     els.readPageBtn.disabled = false;
   }
-}
-
-/* ========== 图片检测与转换 ========== */
-
-async function detectPageImages(tab) {
-  try {
-    const response = await chrome.tabs.sendMessage(tab.id, { action: 'detectImages' }).catch(() => null);
-    if (response && response.success && response.images.length > 0) {
-      state.images = response.images;
-      showStatus('success', `已提取 ${state.pageData.length} 字符 + ${state.images.length} 张图片`);
-    } else {
-      state.images = [];
-    }
-  } catch {
-    state.images = [];
-  }
-}
-
-/** 通过 background.js 抓取图片（利用扩展权限绕过 CORS） */
-function fetchImageAsBase64(url) {
-  return chrome.runtime.sendMessage({ action: 'fetchImage', url });
 }
 
 function updatePageInfo() {
@@ -226,71 +201,6 @@ function toggleContentPreview() {
   }
 }
 
-/* ========== OCR 辅助函数 ========== */
-
-/** 获取当前选中的 OCR 模式 */
-function getOcrMode() {
-  const checked = document.querySelector('input[name="ocrMode"]:checked');
-  return checked ? checked.value : 'off';
-}
-
-/** 初始化 Tesseract.js（懒加载 + 单例缓存） */
-let tesseractWorker = null;
-let tesseractLoading = false;
-let tesseractLoadPromise = null;
-
-async function initTesseract() {
-  if (tesseractWorker) return tesseractWorker;
-  if (tesseractLoading) return tesseractLoadPromise;
-
-  tesseractLoading = true;
-  tesseractLoadPromise = (async () => {
-    // 通过 fetch + blob 加载脚本（绕过 script-src 跨域限制，利用 connect-src *）
-    if (typeof Tesseract === 'undefined') {
-      const cdns = [
-        'https://registry.npmmirror.com/tesseract.js/5.1.1/files/dist/tesseract.min.js',
-        'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',
-        'https://unpkg.com/tesseract.js@5/dist/tesseract.min.js'
-      ];
-      let loaded = false;
-      for (const cdn of cdns) {
-        try {
-          // 用 fetch 下载脚本内容（connect-src * 已允许）
-          const resp = await fetch(cdn);
-          if (!resp.ok) continue;
-          const code = await resp.text();
-          // 创建 blob URL 加载（script-src blob: 已允许）
-          const blob = new Blob([code], { type: 'application/javascript' });
-          const blobUrl = URL.createObjectURL(blob);
-          await new Promise((resolve, reject) => {
-            const script = document.createElement('script');
-            script.src = blobUrl;
-            script.onload = () => { URL.revokeObjectURL(blobUrl); resolve(); };
-            script.onerror = () => { URL.revokeObjectURL(blobUrl); reject(new Error(cdn)); };
-            document.head.appendChild(script);
-          });
-          loaded = true;
-          break;
-        } catch { /* 尝试下一个CDN */ }
-      }
-      if (!loaded) throw new Error('Tesseract.js 加载失败，所有CDN均不可达，请检查网络连接');
-    }
-
-    // 创建 worker，语言数据也通过 fetch 加载
-    tesseractWorker = await Tesseract.createWorker('chi_sim+eng', 1, {
-      langPath: 'https://registry.npmmirror.com/tesseract.js-data/4.1.0/files/lang',
-      logger: (info) => {
-        if (info.status === 'recognizing text') {
-          showStatus('loading', `本地OCR识别中... ${Math.round(info.progress * 100)}%`);
-        }
-      }
-    });
-    return tesseractWorker;
-  })();
-
-  return tesseractLoadPromise;
-}
-
 /* ========== 发送到 AI API ========== */
 async function handleSendToAI() {
   if (!state.pageData || state.isLoading) return;
@@ -305,78 +215,17 @@ async function handleSendToAI() {
   els.responseArea.classList.remove('hidden');
   els.responseContent.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:20px;">正在分析中...</p>';
 
-  const ocrMode = getOcrMode();
-  const hasImages = state.images.length > 0 && ocrMode !== 'off';
-
-  // ── 抓取图片 base64 ──
-  let base64Images = [];
-  if (hasImages) {
-    showStatus('loading', `正在抓取图片 (0/${state.images.length})...`);
-    for (let i = 0; i < state.images.length; i++) {
-      showStatus('loading', `正在抓取图片 (${i + 1}/${state.images.length})...`);
-      const b64 = await fetchImageAsBase64(state.images[i].src);
-      if (b64) base64Images.push({ b64, alt: state.images[i].alt });
-    }
-    if (base64Images.length === 0) {
-      showStatus('error', '图片抓取失败，请检查网络后重试');
-      state.isLoading = false;
-      els.sendBtn.disabled = false;
-      return;
-    }
-  }
-
-  // ── 本地 OCR 模式：用 Tesseract.js 提取图中文字 ──
-  let ocrText = '';
-  if (hasImages && ocrMode === 'local') {
-    showStatus('loading', '正在加载本地OCR引擎...');
-    try {
-      const worker = await initTesseract();
-      for (let i = 0; i < base64Images.length; i++) {
-        showStatus('loading', `本地OCR识别中 (${i + 1}/${base64Images.length})...`);
-        const { data } = await worker.recognize(base64Images[i].b64);
-        const text = data.text.trim();
-        if (text) ocrText += `\n[图片${i + 1}文字]：${text}\n`;
-      }
-    } catch (err) {
-      showStatus('error', '本地OCR初始化失败：' + err.message);
-      ocrText = '\n[图片OCR失败，以下分析不含图片文字]\n';
-    }
-  }
-
   showStatus('loading', 'AI 正在分析网页内容...');
 
   const userPrompt = els.promptInput.value.trim();
   const defaultPrompt = '请对以上网页内容进行分析总结';
   const systemPrompt = state.apiConfig.systemPrompt || getDefaultConfig().systemPrompt;
 
-  // ── 构建消息（本地OCR / AI多模态 / 纯文本） ──
-  let messages;
-  if (ocrMode === 'ai') {
-    // AI 多模态模式：Vision 格式
-    const textPart = `以下是我从网页中提取的内容：\n\n标题：${state.pageData.title}\n网址：${state.pageData.url}\n\n正文内容：\n${state.pageData.content}\n\n${userPrompt || defaultPrompt}\n\n（附图为页面中的 ${base64Images.length} 张图片，请识别图中文字并结合上下文分析）`;
-    const userContent = [{ type: 'text', text: textPart }];
-    for (const img of base64Images) {
-      userContent.push({ type: 'image_url', image_url: { url: img.b64, detail: 'auto' } });
-    }
-    messages = [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userContent }
-    ];
-  } else if (ocrMode === 'local') {
-    // 本地OCR模式：纯文本，OCR结果追加到正文后
-    const textContent = `以下是我从网页中提取的内容：\n\n标题：${state.pageData.title}\n网址：${state.pageData.url}\n\n正文内容：\n${state.pageData.content}\n\n以下是页面图片中识别出的文字内容：${ocrText || '（未识别到文字）'}\n\n${userPrompt || defaultPrompt}`;
-    messages = [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: textContent }
-    ];
-  } else {
-    // 无OCR：纯文本
-    const textContent = `以下是我从网页中提取的内容：\n\n标题：${state.pageData.title}\n网址：${state.pageData.url}\n\n正文内容：\n${state.pageData.content}\n\n${userPrompt || defaultPrompt}`;
-    messages = [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: textContent }
-    ];
-  }
+  const textContent = `以下是我从网页中提取的内容：\n\n标题：${state.pageData.title}\n网址：${state.pageData.url}\n\n正文内容：\n${state.pageData.content}\n\n${userPrompt || defaultPrompt}`;
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: textContent }
+  ];
 
   try {
     const controller = new AbortController();
@@ -440,7 +289,7 @@ async function handleSendToAI() {
     }
 
     renderMarkdownResponse(aiResponse);
-    showStatus('success', ocrMode === 'ai' ? `分析完成（含 ${base64Images.length} 张图片识别）` : '分析完成');
+    showStatus('success', '分析完成');
 
   } catch (err) {
     console.error('AI API 调用失败：', err);
