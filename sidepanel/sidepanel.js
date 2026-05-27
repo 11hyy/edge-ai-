@@ -553,8 +553,9 @@ async function captureAndOcr(tab) {
     }
 
     // 初始化本地OCR引擎（首次加载模型约需数秒）
-    showStatus('loading', '正在加载本地OCR模型...');
-    const ocr = await getOcrInstance(chrome.runtime.getURL('ocr/'));
+    const ocr = await getOcrInstance(chrome.runtime.getURL('ocr/'), (msg) => {
+      showStatus('loading', '加载OCR模型：' + msg);
+    });
 
     // 执行识别
     showStatus('loading', '正在本地OCR识别屏幕文字...');

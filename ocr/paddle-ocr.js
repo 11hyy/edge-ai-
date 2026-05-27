@@ -11,30 +11,38 @@ class PaddleOCR {
     this.ready = false;
   }
 
-  /** 初始化：加载 ONNX 模型 + 字符字典 */
-  async init(basePath) {
+  /** 初始化：加载 ONNX 模型 + 字符字典。onProgress 回调接收状态字符串 */
+  async init(basePath, onProgress) {
     if (this.ready) return;
 
-    // 配置 WASM 路径
+    const report = (msg) => { if (onProgress) onProgress(msg); };
+
+    report('配置推理引擎...');
     ort.env.wasm.wasmPaths = basePath;
     ort.env.wasm.numThreads = 1;
+    ort.env.wasm.proxy = false; // 禁用 JSEP 后端，只用基础 WASM
 
-    // 并行加载
+    // 加载模型文件
+    report('加载检测模型(det.onnx)...');
     const [detBuf, recBuf, keysText] = await Promise.all([
       fetch(basePath + 'det.onnx').then(r => r.arrayBuffer()),
       fetch(basePath + 'rec.onnx').then(r => r.arrayBuffer()),
       fetch(basePath + 'keys.txt').then(r => r.text())
     ]);
 
-    // 解析字符字典（每行一个字符）
+    report('加载识别模型(rec.onnx)...');
     this.chars = keysText.split(/\r?\n/).filter(c => c.length > 0);
 
     // 创建推理会话
+    report('初始化检测会话...');
     const opts = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
     this.detSession = await ort.InferenceSession.create(detBuf, opts);
+
+    report('初始化识别会话...');
     this.recSession = await ort.InferenceSession.create(recBuf, opts);
 
     this.ready = true;
+    report('模型就绪');
   }
 
   /** 主入口：识别图片，返回文字 */
@@ -296,11 +304,11 @@ class PaddleOCR {
   }
 }
 
-/** 获取 OCR 单例 */
-async function getOcrInstance(basePath) {
+/** 获取 OCR 单例，onProgress 回调接收步骤描述 */
+async function getOcrInstance(basePath, onProgress) {
   if (!ocrInstance) {
     ocrInstance = new PaddleOCR();
-    await ocrInstance.init(basePath);
+    await ocrInstance.init(basePath, onProgress);
   }
   return ocrInstance;
 }
