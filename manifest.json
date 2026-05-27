@@ -6,7 +6,7 @@
   "permissions": ["sidePanel", "storage", "activeTab", "scripting"],
   "host_permissions": ["<all_urls>"],
   "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; connect-src *; img-src * data:;"
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://registry.npmmirror.com https://unpkg.com; worker-src 'self' blob:; connect-src *; img-src * data:;"
   },
   "side_panel": {
     "default_path": "sidepanel/sidepanel.html"

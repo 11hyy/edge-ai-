@@ -245,19 +245,33 @@ async function initTesseract() {
 
   tesseractLoading = true;
   tesseractLoadPromise = (async () => {
-    // 动态加载 Tesseract.js v5 CDN
+    // 动态加载 Tesseract.js v5，多CDN回退
     if (typeof Tesseract === 'undefined') {
-      await new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-        script.onload = resolve;
-        script.onerror = () => reject(new Error('Tesseract.js CDN 加载失败，请检查网络连接'));
-        document.head.appendChild(script);
-      });
+      const cdns = [
+        'https://registry.npmmirror.com/tesseract.js/5.1.1/files/dist/tesseract.min.js',
+        'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',
+        'https://unpkg.com/tesseract.js@5/dist/tesseract.min.js'
+      ];
+      let loaded = false;
+      for (const cdn of cdns) {
+        try {
+          await new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = cdn;
+            script.onload = resolve;
+            script.onerror = () => reject(new Error(cdn));
+            document.head.appendChild(script);
+          });
+          loaded = true;
+          break;
+        } catch { /* 尝试下一个CDN */ }
+      }
+      if (!loaded) throw new Error('Tesseract.js 加载失败，所有CDN均不可达，请检查网络连接');
     }
 
-    // 创建 worker，中英文混合识别
+    // 创建 worker，语言数据使用国内镜像
     tesseractWorker = await Tesseract.createWorker('chi_sim+eng', 1, {
+      langPath: 'https://registry.npmmirror.com/tesseract.js-data/4.1.0/files/lang',
       logger: (info) => {
         if (info.status === 'recognizing text') {
           showStatus('loading', `本地OCR识别中... ${Math.round(info.progress * 100)}%`);
