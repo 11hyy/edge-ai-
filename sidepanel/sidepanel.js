@@ -44,6 +44,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   checkSidebarAdaptState();
 });
 
+/* ========== 接收 content.js 的交互通知 ========== */
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg.action === 'pageInteraction' && state.autoAnalyze && !state.isLoading) {
+    showStatus('loading', '检测到页面交互，自动分析中...');
+    handleQuickAnalyze();
+  }
+});
+
 async function loadApiConfig() {
   return new Promise((resolve) => {
     chrome.storage.sync.get(['apiConfig'], (result) => {

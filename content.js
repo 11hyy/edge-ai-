@@ -523,3 +523,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
   return true;
 });
+
+// ==================== 用户交互检测（供自动分析使用） ====================
+
+(function() {
+  let _interactTimer = null;
+  document.addEventListener('click', () => {
+    clearTimeout(_interactTimer);
+    _interactTimer = setTimeout(() => {
+      chrome.runtime.sendMessage({ action: 'pageInteraction' }).catch(() => {});
+    }, 800);
+  }, true);
+})();
