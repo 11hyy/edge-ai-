@@ -528,10 +528,31 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
 (function() {
   let _interactTimer = null;
-  document.addEventListener('click', () => {
+  let _mutateTimer = null;
+
+  function notifyInteraction() {
     clearTimeout(_interactTimer);
     _interactTimer = setTimeout(() => {
       chrome.runtime.sendMessage({ action: 'pageInteraction' }).catch(() => {});
     }, 800);
-  }, true);
+  }
+
+  // 监听多种交互事件，覆盖各类按钮和表单
+  ['click', 'mousedown', 'touchstart', 'submit'].forEach(evt => {
+    document.addEventListener(evt, notifyInteraction, true);
+  });
+
+  // 监听表单输入变化（下拉框、复选框、输入框等）
+  ['input', 'change'].forEach(evt => {
+    document.addEventListener(evt, notifyInteraction, false);
+  });
+
+  // 监听 DOM 变化：页面内容动态更新时通知（如 AJAX 加载内容）
+  const observer = new MutationObserver(() => {
+    clearTimeout(_mutateTimer);
+    _mutateTimer = setTimeout(() => {
+      chrome.runtime.sendMessage({ action: 'pageInteraction' }).catch(() => {});
+    }, 2000);
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
 })();
