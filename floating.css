@@ -1,0 +1,98 @@
+/* ========== 悬浮窗样式 ========== */
+
+.ai-float-container {
+  position: fixed;
+  top: 80px;
+  right: 20px;
+  width: 380px;
+  height: 520px;
+  min-width: 300px;
+  min-height: 400px;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.18);
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: box-shadow 0.2s;
+}
+
+.ai-float-container:hover {
+  box-shadow: 0 8px 40px rgba(0,0,0,0.25);
+}
+
+/* 拖拽手柄 */
+.ai-float-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: linear-gradient(135deg, #4285f4, #3367d6);
+  color: #fff;
+  cursor: move;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.ai-float-header span {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ai-float-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.ai-float-btn {
+  background: rgba(255,255,255,0.2);
+  border: none;
+  border-radius: 6px;
+  color: #fff;
+  width: 24px;
+  height: 24px;
+  cursor: pointer;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s;
+}
+
+.ai-float-btn:hover { background: rgba(255,255,255,0.35); }
+
+/* iframe 内容区 */
+.ai-float-body {
+  flex: 1;
+  border: none;
+  width: 100%;
+  height: 100%;
+}
+
+/* 缩放手柄 */
+.ai-float-resize {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+}
+
+/* 最小化状态 */
+.ai-float-container.minimized {
+  width: 200px !important;
+  height: 40px !important;
+  min-width: 200px !important;
+  min-height: 40px !important;
+  resize: none;
+}
+
+.ai-float-container.minimized .ai-float-body {
+  display: none;
+}
+
+.ai-float-container.minimized .ai-float-resize {
+  display: none;
+}

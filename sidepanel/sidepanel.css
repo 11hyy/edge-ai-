@@ -419,6 +419,26 @@ body {
 .reader-status.on { background: #e6f4ea; color: var(--success); }
 .reader-status.off { background: var(--bg-tertiary); color: var(--text-muted); }
 
+.interval-input {
+  width: 42px;
+  padding: 2px 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  font-size: 11px;
+  text-align: center;
+  background: var(--bg-primary);
+  outline: none;
+}
+
+.interval-input:focus {
+  border-color: var(--accent);
+}
+
+.reader-status-hint {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
 .btn-reader-off, .btn-reader-on {
   padding: 4px 12px;
   border: none;

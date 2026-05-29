@@ -13,6 +13,7 @@ const els = {
   readPageBtn: document.getElementById('readPageBtn'),
   sendBtn: document.getElementById('sendBtn'),
   settingsBtn: document.getElementById('settingsBtn'),
+  floatBtn: document.getElementById('floatBtn'),
   readerToggleBtn: document.getElementById('readerToggleBtn'),
   readerStatus: document.getElementById('readerStatus'),
   sidebarAdaptToggleBtn: document.getElementById('sidebarAdaptToggleBtn'),
@@ -21,6 +22,7 @@ const els = {
   screenOcrStatus: document.getElementById('screenOcrStatus'),
   autoAnalyzeToggleBtn: document.getElementById('autoAnalyzeToggleBtn'),
   autoAnalyzeStatus: document.getElementById('autoAnalyzeStatus'),
+  autoAnalyzeInterval: document.getElementById('autoAnalyzeInterval'),
   toolsToggleBtn: document.getElementById('toolsToggleBtn'),
   toolsArrow: document.getElementById('toolsArrow'),
   toolsBody: document.getElementById('toolsBody'),
@@ -38,20 +40,37 @@ const els = {
 
 /* ========== 初始化 ========== */
 document.addEventListener('DOMContentLoaded', async () => {
-  bindEvents();  // 先绑定事件，确保按钮始终可点击
+  // 检测悬浮窗模式：隐藏侧边栏专属功能
+  const isFloatMode = window.location.search.includes('float=true');
+  if (isFloatMode) {
+    els.floatBtn.style.display = 'none';
+    els.sidebarAdaptToggleBtn.parentElement.style.display = 'none';
+  } else {
+    // 非悬浮窗模式下，监听关闭信号
+    chrome.storage.onChanged.addListener((changes) => {
+      if (changes.closeSidePanel) {
+        window.close();
+      }
+    });
+  }
+
+  bindEvents();
   await loadApiConfig();
+  await loadAutoAnalyzeSettings();
   checkReaderState();
   checkSidebarAdaptState();
 });
 
-/* ========== 接收 content.js 的交互通知 ========== */
-chrome.runtime.onMessage.addListener((msg) => {
-  if (msg.action === 'pageInteraction' && state.autoAnalyze && !state.isLoading) {
-    showStatus('loading', '检测到页面交互，自动分析中...');
-    _pulseStatus();
-    handleQuickAnalyze();
-  }
-});
+async function loadAutoAnalyzeSettings() {
+  return new Promise((resolve) => {
+    chrome.storage.local.get(['autoAnalyzeInterval'], (result) => {
+      if (result.autoAnalyzeInterval) {
+        els.autoAnalyzeInterval.value = result.autoAnalyzeInterval;
+      }
+      resolve();
+    });
+  });
+}
 
 /** 状态栏脉冲动画 */
 function _pulseStatus() {
@@ -71,9 +90,9 @@ async function loadApiConfig() {
 
 function getDefaultConfig() {
   return {
-    endpoint: 'https://api.openai.com/v1/chat/completions',
+    endpoint: 'https://api.deepseek.com/chat/completions',
     apiKey: '',
-    model: 'gpt-3.5-turbo',
+    model: 'deepseek-v4-pro',
     systemPrompt: '优先执行用户指令。若无指令，则根据网页内容回答问题。严格按照以下格式输出，不允许多写任何无关内容：\n\n第一行：仅写答案本身。选择题写选项字母（如ABE），填空题写"1.xxx 2.xxx"，问答题写一句话结论。\n第二行：---\n后续：逐条写出推理过程，每条不超过3句话。\n\n严禁输出"分析总结""综上"等过渡段落。严禁复述题目。严禁评价题目难度或来源。'
   };
 }
@@ -84,6 +103,7 @@ function bindEvents() {
   els.readPageBtn.addEventListener('click', handleReadPage);
   els.sendBtn.addEventListener('click', handleSendToAI);
   els.settingsBtn.addEventListener('click', openSettings);
+  els.floatBtn.addEventListener('click', handleToggleFloating);
   els.readerToggleBtn.addEventListener('click', handleToggleReaderMode);
   els.sidebarAdaptToggleBtn.addEventListener('click', handleToggleSidebarAdapt);
   els.screenOcrToggleBtn.addEventListener('click', handleToggleScreenOcr);
@@ -203,7 +223,20 @@ function updatePageInfo() {
   els.pageTitle.textContent = data.title;
   els.pageTitle.title = data.title;
   els.pageLength.textContent = `${data.length} 字符${data.truncated ? '（已截断）' : ''}`;
-  els.contentPreview.textContent = data.content;
+
+  // 预览内容格式与 AI 提交格式一致
+  const userPrompt = els.promptInput.value.trim();
+  const defaultPrompt = '请对以上网页内容进行分析总结';
+  const esc = escapeHtml;
+  const preview =
+    `<div style="color:var(--text-muted);margin-bottom:4px;">以下是我从网页中提取的内容：</div>` +
+    `<div><strong>标题：</strong>${esc(data.title)}</div>` +
+    `<div><strong>网址：</strong>${esc(data.url)}</div>` +
+    `<div style="margin-top:4px;"><strong>正文内容：</strong></div>` +
+    `<div style="margin-bottom:4px;">${esc(data.content)}</div>` +
+    `<div style="color:var(--accent);">${esc(userPrompt || defaultPrompt)}</div>`;
+  els.contentPreview.innerHTML = preview;
+
   els.contentPreview.classList.add('hidden');
   els.toggleContent.textContent = '预览内容 ▸';
   els.pageInfo.classList.remove('hidden');
@@ -600,10 +633,91 @@ function _sendToSandbox(data, onProgress) {
   });
 }
 
+/** 滚动截图并纵向拼接，捕获完整页面内容 */
+async function _scrollAndCapture(tab) {
+  const screenshots = [];
+
+  // 截取第一屏
+  const first = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 85 });
+  if (!first) return null;
+  screenshots.push(first);
+
+  // 滚动截取后续屏幕
+  let atBottom = false;
+  while (!atBottom) {
+    const result = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => {
+        const before = window.scrollY;
+        window.scrollBy(0, window.innerHeight * 0.85);
+        return { atBottom: window.scrollY === before };
+      }
+    });
+    atBottom = result?.[0]?.result?.atBottom ?? true;
+    if (atBottom) break;
+
+    await new Promise(r => setTimeout(r, 300)); // 等待渲染
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 85 });
+    if (dataUrl) screenshots.push(dataUrl);
+    if (screenshots.length >= 10) break; // 最多10张，避免过长
+  }
+
+  // 滚动回顶部
+  await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: () => window.scrollTo(0, 0)
+  });
+
+  if (screenshots.length === 1) return screenshots[0]; // 只有一张，无需拼接
+
+  // 纵向拼接所有截图
+  showStatus('loading', '正在拼接 ' + screenshots.length + ' 张截图...');
+  return await _stitchImages(screenshots);
+}
+
+/** 将多张图片纵向拼接为一张 */
+function _stitchImages(dataUrls) {
+  return new Promise((resolve, reject) => {
+    const images = [];
+    let loaded = 0;
+
+    dataUrls.forEach((url, i) => {
+      const img = new Image();
+      img.onload = () => {
+        images[i] = img;
+        if (++loaded === dataUrls.length) {
+          // 所有图片加载完成，开始拼接
+          const totalW = Math.max(...images.map(i => i.width));
+          const totalH = images.reduce((sum, i) => sum + i.height, 0);
+          // 估算重叠区域（约10%）
+          const overlap = Math.round(images[0].height * 0.1);
+          const finalH = totalH - overlap * (images.length - 1);
+
+          const canvas = document.createElement('canvas');
+          canvas.width = totalW;
+          canvas.height = finalH;
+          const ctx = canvas.getContext('2d');
+
+          let y = 0;
+          images.forEach((img, idx) => {
+            ctx.drawImage(img, 0, y);
+            y += img.height - (idx < images.length - 1 ? overlap : 0);
+          });
+
+          resolve(canvas.toDataURL('image/jpeg', 0.85));
+        }
+      };
+      img.onerror = reject;
+      img.src = url;
+    });
+  });
+}
+
 /** 截取当前标签页可见区域，通过沙盒中的本地PaddleOCR识别文字（ONNX推理，完全离线） */
 async function captureAndOcr(tab) {
   try {
-    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 90 });
+    showStatus('loading', '正在截取屏幕...');
+    const dataUrl = await _scrollAndCapture(tab);
     if (!dataUrl) {
       showStatus('error', '屏幕截图失败，请确认当前页面不是系统页面');
       return null;
@@ -658,33 +772,87 @@ function updateScreenOcrUI(active) {
   }
 }
 
-/* ========== 自动分析 ========== */
+/* ========== 自动分析（定时轮询 + 内容比对） ========== */
 
-let _autoAnalyzeTabId = null; // 当前监听的标签页ID
-let _autoAnalyzeTimer = null; // 防抖定时器
+let _autoPollTimer = null;    // 轮询定时器
+let _lastContentHash = '';    // 上一次提取的内容摘要
+let _lastContentLen = 0;      // 上一次内容长度
+let _autoAnalyzeStart = 0;    // 轮询开始时间
+const _autoAnalyzeMaxMs = 200000; // 最大轮询时长 200 秒
 
-/** 页面加载完成时触发自动分析 */
-function _onTabUpdated(tabId, changeInfo, tab) {
-  // 只监听当前活跃标签页的页面加载完成事件
-  if (tabId !== _autoAnalyzeTabId) return;
-  if (changeInfo.status !== 'complete') return;
-  // 跳过系统页面和扩展页面
-  if (!tab.url || tab.url.startsWith('chrome://') || tab.url.startsWith('edge://') ||
-      tab.url.startsWith('chrome-extension://')) return;
-
-  // 防抖：避免短时间内重复触发（如SPA路由跳转）
-  clearTimeout(_autoAnalyzeTimer);
-  _autoAnalyzeTimer = setTimeout(async () => {
-    if (state.isLoading) return;
-    showStatus('loading', '检测到页面变化，自动分析中...');
-    _pulseStatus();
-    await handleQuickAnalyze();
-  }, 1500);
+/** 对文本取摘要：全内容哈希 */
+function _contentHash(text) {
+  if (!text) return '';
+  let h = 0;
+  for (let i = 0; i < text.length; i++) {
+    h = ((h << 5) - h + text.charCodeAt(i)) | 0;
+  }
+  return text.length + ':' + h;
 }
 
-/** 标签页切换时更新监听目标 */
-function _onTabActivated(activeInfo) {
-  _autoAnalyzeTabId = activeInfo.tabId;
+/** 定时提取页面内容并与上次比对 */
+async function _autoPollTick() {
+  // 超过 200 秒自动停止
+  if (Date.now() - _autoAnalyzeStart > _autoAnalyzeMaxMs) {
+    handleToggleAutoAnalyze();
+    showStatus('success', '自动分析已运行 200 秒，已自动停止');
+    return;
+  }
+
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.url || tab.url.startsWith('chrome://') ||
+        tab.url.startsWith('edge://') || tab.url.startsWith('chrome-extension://')) return;
+
+    let content = '';
+    if (state.screenOcr) {
+      const ocrResult = await captureAndOcr(tab);
+      if (ocrResult) content = ocrResult.content;
+    } else {
+      let response;
+      try {
+        response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
+      } catch {
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+        try { response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' }); }
+        catch { response = null; }
+      }
+      if (response && response.success) content = response.data.content;
+    }
+
+    if (!content) return;
+
+    const hash = _contentHash(content);
+    const len = content.length;
+    const changed = (hash !== _lastContentHash);
+
+    // 始终更新哈希，确保 AI 返回后能检测到最新变化
+    _lastContentHash = hash;
+    _lastContentLen = len;
+
+    // AI 响应中则跳过分析，但哈希已更新
+    if (state.isLoading) return;
+
+    if (changed && _lastContentHash !== '') {
+      showStatus('loading', '检测到页面内容变化，自动分析中...');
+      _pulseStatus();
+
+      if (state.screenOcr) {
+        const [tab2] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tab2) {
+          const ocrResult = await captureAndOcr(tab2);
+          if (ocrResult) state.pageData = ocrResult;
+        }
+      } else {
+        state.pageData = { title: tab.title || '', url: tab.url || '', content, length: len, truncated: false };
+      }
+      updatePageInfo();
+      await handleSendToAI();
+    }
+
+  } catch (err) {
+    // 静默忽略轮询错误
+  }
 }
 
 function handleToggleAutoAnalyze() {
@@ -692,20 +860,26 @@ function handleToggleAutoAnalyze() {
   updateAutoAnalyzeUI(state.autoAnalyze);
 
   if (state.autoAnalyze) {
-    // 注册监听器
-    chrome.tabs.onUpdated.addListener(_onTabUpdated);
-    chrome.tabs.onActivated.addListener(_onTabActivated);
-    // 记录当前活跃标签页
-    chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
-      if (tab) _autoAnalyzeTabId = tab.id;
-    });
-    showStatus('success', '自动分析已开启——页面加载完成后将自动提取并分析');
+    const seconds = Math.max(1, Math.min(60, parseInt(els.autoAnalyzeInterval.value) || 2));
+    els.autoAnalyzeInterval.value = seconds;
+    els.autoAnalyzeInterval.disabled = true;
+    // 保存用户设置
+    chrome.storage.local.set({ autoAnalyzeInterval: seconds });
+    // 初始化
+    _lastContentHash = '';
+    _lastContentLen = 0;
+    _autoAnalyzeStart = Date.now();
+    // 启动轮询
+    _autoPollTimer = setInterval(_autoPollTick, seconds * 1000);
+    _autoPollTick();
+    showStatus('success', '自动分析已开启——每 ' + seconds + ' 秒检测，持续 200 秒');
   } else {
-    // 移除监听器
-    chrome.tabs.onUpdated.removeListener(_onTabUpdated);
-    chrome.tabs.onActivated.removeListener(_onTabActivated);
-    clearTimeout(_autoAnalyzeTimer);
-    _autoAnalyzeTabId = null;
+    clearInterval(_autoPollTimer);
+    _autoPollTimer = null;
+    _lastContentHash = '';
+    _lastContentLen = 0;
+    _autoAnalyzeStart = 0;
+    els.autoAnalyzeInterval.disabled = false;
     showStatus('success', '自动分析已关闭');
   }
 }
@@ -744,6 +918,30 @@ function showStatus(type, message) {
 /* ========== 辅助功能 ========== */
 function openSettings() {
   chrome.runtime.openOptionsPage();
+}
+
+/** 切换悬浮窗模式 */
+async function handleToggleFloating() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab) { showStatus('error', '未找到活动标签页'); return; }
+
+    // 先 ping 内容脚本是否存活
+    try {
+      await chrome.tabs.sendMessage(tab.id, { action: 'ping' });
+    } catch {
+      showStatus('error', '内容脚本未加载，请刷新页面后重试');
+      return;
+    }
+
+    const resp = await chrome.tabs.sendMessage(tab.id, { action: 'toggleFloating' });
+    if (resp && !resp.success) {
+      showStatus('error', '悬浮窗错误：' + (resp.error || '未知'));
+    }
+  } catch (err) {
+    console.error('悬浮窗切换失败:', err);
+    showStatus('error', '悬浮窗切换失败：' + err.message);
+  }
 }
 
 async function copyResponse() {

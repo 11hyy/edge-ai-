@@ -486,6 +486,10 @@ function detectImages() {
 // ==================== 消息路由 ====================
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.action === 'ping') {
+    sendResponse({ success: true });
+  }
+
   if (request.action === 'extractContent') {
     try { sendResponse({ success: true, data: extractContent() }); }
     catch (err) { sendResponse({ success: false, error: '提取失败：' + err.message }); }
@@ -521,38 +525,105 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     catch (err) { sendResponse({ success: false, error: '图片检测失败：' + err.message }); }
   }
 
+  if (request.action === 'toggleFloating') {
+    try { toggleFloat(); sendResponse({ success: true }); }
+    catch (err) { sendResponse({ success: false, error: err.message }); }
+  }
+
   return true;
 });
 
-// ==================== 用户交互检测（供自动分析使用） ====================
+// ==================== 悬浮窗 ====================
 
-(function() {
-  let _interactTimer = null;
-  let _mutateTimer = null;
+let _floatContainer = null;
+let _floatVisible = false;
 
-  function notifyInteraction() {
-    clearTimeout(_interactTimer);
-    _interactTimer = setTimeout(() => {
-      chrome.runtime.sendMessage({ action: 'pageInteraction' }).catch(() => {});
-    }, 800);
+function createFloatingWindow() {
+  if (_floatContainer) return;
+
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = chrome.runtime.getURL('floating.css');
+  document.head.appendChild(link);
+
+  _floatContainer = document.createElement('div');
+  _floatContainer.className = 'ai-float-container';
+  _floatContainer.innerHTML = `
+    <div class="ai-float-header">
+      <span>网页AI助手</span>
+      <div class="ai-float-actions">
+        <button class="ai-float-btn" id="aiFloatSidebar" title="切换到侧边栏">□</button>
+        <button class="ai-float-btn" id="aiFloatMin" title="最小化">─</button>
+        <button class="ai-float-btn" id="aiFloatClose" title="关闭">×</button>
+      </div>
+    </div>
+    <iframe class="ai-float-body" src="${chrome.runtime.getURL('sidepanel/sidepanel.html')}?float=true"></iframe>
+    <div class="ai-float-resize"></div>
+  `;
+
+  document.body.appendChild(_floatContainer);
+
+  _setupFloatDrag();
+  _setupFloatResize();
+
+  _floatContainer.querySelector('#aiFloatMin').addEventListener('click', () => {
+    _floatContainer.classList.toggle('minimized');
+  });
+  _floatContainer.querySelector('#aiFloatClose').addEventListener('click', toggleFloat);
+  _floatContainer.querySelector('#aiFloatSidebar').addEventListener('click', () => {
+    toggleFloat(); // 关闭悬浮窗
+    chrome.runtime.sendMessage({ action: 'openSidePanel' }); // 打开侧边栏
+  });
+
+  _floatContainer.style.display = 'none';
+}
+
+function toggleFloat() {
+  if (!_floatContainer) {
+    try { createFloatingWindow(); }
+    catch (err) { throw new Error('创建悬浮窗失败：' + err.message); }
   }
+  if (!_floatContainer) throw new Error('悬浮窗容器创建失败');
+  _floatVisible = !_floatVisible;
+  _floatContainer.style.display = _floatVisible ? 'flex' : 'none';
 
-  // 监听多种交互事件，覆盖各类按钮和表单
-  ['click', 'mousedown', 'touchstart', 'submit'].forEach(evt => {
-    document.addEventListener(evt, notifyInteraction, true);
-  });
+  // 打开悬浮窗时通知侧边栏关闭
+  if (_floatVisible) {
+    chrome.storage.local.set({ closeSidePanel: Date.now() });
+  }
+}
 
-  // 监听表单输入变化（下拉框、复选框、输入框等）
-  ['input', 'change'].forEach(evt => {
-    document.addEventListener(evt, notifyInteraction, false);
+function _setupFloatDrag() {
+  const header = _floatContainer.querySelector('.ai-float-header');
+  let dragging = false, sx, sy, sl, st;
+  header.addEventListener('mousedown', (e) => {
+    if (e.target.closest('.ai-float-btn')) return;
+    dragging = true; sx = e.clientX; sy = e.clientY;
+    const r = _floatContainer.getBoundingClientRect();
+    sl = r.left; st = r.top;
+    _floatContainer.style.transition = 'none';
   });
+  document.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    _floatContainer.style.left = (sl + e.clientX - sx) + 'px';
+    _floatContainer.style.top = (st + e.clientY - sy) + 'px';
+    _floatContainer.style.right = 'auto';
+  });
+  document.addEventListener('mouseup', () => { dragging = false; _floatContainer.style.transition = ''; });
+}
 
-  // 监听 DOM 变化：页面内容动态更新时通知（如 AJAX 加载内容）
-  const observer = new MutationObserver(() => {
-    clearTimeout(_mutateTimer);
-    _mutateTimer = setTimeout(() => {
-      chrome.runtime.sendMessage({ action: 'pageInteraction' }).catch(() => {});
-    }, 2000);
+function _setupFloatResize() {
+  const handle = _floatContainer.querySelector('.ai-float-resize');
+  let resizing = false, sx, sy, sw, sh;
+  handle.addEventListener('mousedown', (e) => {
+    resizing = true; sx = e.clientX; sy = e.clientY;
+    sw = _floatContainer.offsetWidth; sh = _floatContainer.offsetHeight;
+    e.preventDefault();
   });
-  observer.observe(document.body, { childList: true, subtree: true });
-})();
+  document.addEventListener('mousemove', (e) => {
+    if (!resizing) return;
+    _floatContainer.style.width = Math.max(300, sw + (e.clientX - sx)) + 'px';
+    _floatContainer.style.height = Math.max(400, sh + (e.clientY - sy)) + 'px';
+  });
+  document.addEventListener('mouseup', () => { resizing = false; });
+}

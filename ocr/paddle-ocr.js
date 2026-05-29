@@ -60,27 +60,62 @@ class PaddleOCR {
     report('模型就绪');
   }
 
-  /** 主入口：识别图片，返回文字 */
+  /** 主入口：识别图片，返回带空间排布的文字（保留表格结构） */
   async recognize(dataUrl) {
     if (!this.ready) throw new Error('OCR模型未初始化');
 
-    // 1) 加载图片
     const img = await this._loadImage(dataUrl);
-
-    // 2) 文字检测
     const boxes = await this._detect(img);
 
     if (boxes.length === 0) return '';
 
-    // 3) 逐区域识别
-    const texts = [];
+    // 逐区域识别，保留坐标
+    const items = [];
     for (const box of boxes) {
       const crop = this._cropImage(img, box);
       const text = await this._recognize(crop);
-      if (text) texts.push(text);
+      if (text) items.push({ text, x: box.x, y: box.y, h: box.h });
     }
 
-    return texts.join('\n');
+    if (items.length === 0) return '';
+
+    // 按 y 坐标分行（y 差值小于行高 60% 视为同行）
+    items.sort((a, b) => a.y - b.y);
+    const rows = [];
+    for (const item of items) {
+      const avgH = item.h;
+      let placed = false;
+      for (const row of rows) {
+        if (Math.abs(item.y - row.refY) < avgH * 0.6) {
+          row.items.push(item);
+          row.refY = (row.refY + item.y) / 2;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        rows.push({ refY: item.y, items: [item] });
+      }
+    }
+
+    // 每行按 x 排序，用空格还原水平位置
+    const lines = [];
+    for (const row of rows) {
+      row.items.sort((a, b) => a.x - b.x);
+      let line = '';
+      let lastEnd = 0;
+      for (const item of row.items) {
+        // 每个字符约 8px 宽（按图片宽度估算）
+        const charW = Math.max(6, Math.round(img.width / 120));
+        const col = Math.round(item.x / charW);
+        const gap = Math.max(0, col - lastEnd);
+        line += ' '.repeat(gap) + item.text;
+        lastEnd = col + item.text.length;
+      }
+      lines.push(line.trimEnd());
+    }
+
+    return lines.join('\n');
   }
 
   // ───────────────────────────────────────

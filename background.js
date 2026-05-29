@@ -3,8 +3,15 @@ chrome.action.onClicked.addListener((tab) => {
   chrome.sidePanel.open({ windowId: tab.windowId });
 });
 
-// 图片抓取代理 —— 利用扩展权限绕过 CORS
+// 统一消息处理
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.action === 'openSidePanel') {
+    if (sender.tab) {
+      chrome.sidePanel.open({ windowId: sender.tab.windowId }).catch(() => {});
+    }
+    sendResponse({ success: true });
+  }
+
   if (request.action === 'fetchImage') {
     fetchImageAsBase64(request.url).then(sendResponse);
     return true; // 异步响应
@@ -17,7 +24,6 @@ async function fetchImageAsBase64(url) {
     if (!resp.ok) return null;
     const blob = await resp.blob();
 
-    // > 2MB 的图不传（避免 API 拒绝大 body）
     if (blob.size > 2 * 1024 * 1024) {
       return await compressImage(blob);
     }
@@ -36,10 +42,8 @@ function blobToDataUrl(blob) {
   });
 }
 
-// 后台 Canvas 压缩（OffscreenCanvas 不可用时降级）
 async function compressImage(blob) {
   try {
-    // 尝试使用 OffscreenCanvas
     const bmp = await createImageBitmap(blob);
     const maxDim = 1280;
     let w = bmp.width, h = bmp.height;
@@ -54,6 +58,6 @@ async function compressImage(blob) {
     const compressed = await offscreen.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
     return await blobToDataUrl(compressed);
   } catch {
-    return null; // 无法压缩则丢弃
+    return null;
   }
 }

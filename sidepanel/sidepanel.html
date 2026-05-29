@@ -12,6 +12,7 @@
     <div class="header">
       <h1>网页AI助手</h1>
       <div class="header-actions">
+        <button id="floatBtn" class="btn-icon" title="切换悬浮窗模式">□</button>
         <button id="settingsBtn" class="btn-icon" title="API设置">⚙</button>
       </div>
     </div>
@@ -64,6 +65,8 @@
       <div id="toolsBody" class="tools-body collapsed">
         <div class="reader-section">
           <span class="reader-label">自动分析</span>
+          <input id="autoAnalyzeInterval" type="number" min="1" max="60" value="2" class="interval-input" title="检测间隔（秒）">
+          <span class="reader-status-hint">秒</span>
           <span id="autoAnalyzeStatus" class="reader-status off">未开启</span>
           <button id="autoAnalyzeToggleBtn" class="btn-reader-off">开启</button>
         </div>
