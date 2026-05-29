@@ -3,7 +3,8 @@ const state = {
   pageData: null,        // 当前提取的页面数据
   apiConfig: null,       // API 配置
   isLoading: false,      // 是否正在请求中
-  screenOcr: false       // 屏幕OCR模式：截图可见区域 → PaddleOCR本地识别
+  screenOcr: false,      // 屏幕OCR模式：截图可见区域 → PaddleOCR本地识别
+  autoAnalyze: false     // 自动分析模式：检测页面加载完成后自动提取并分析
 };
 
 /* ========== DOM 元素引用 ========== */
@@ -18,6 +19,8 @@ const els = {
   sidebarAdaptStatus: document.getElementById('sidebarAdaptStatus'),
   screenOcrToggleBtn: document.getElementById('screenOcrToggleBtn'),
   screenOcrStatus: document.getElementById('screenOcrStatus'),
+  autoAnalyzeToggleBtn: document.getElementById('autoAnalyzeToggleBtn'),
+  autoAnalyzeStatus: document.getElementById('autoAnalyzeStatus'),
   toolsToggleBtn: document.getElementById('toolsToggleBtn'),
   toolsArrow: document.getElementById('toolsArrow'),
   toolsBody: document.getElementById('toolsBody'),
@@ -68,6 +71,7 @@ function bindEvents() {
   els.readerToggleBtn.addEventListener('click', handleToggleReaderMode);
   els.sidebarAdaptToggleBtn.addEventListener('click', handleToggleSidebarAdapt);
   els.screenOcrToggleBtn.addEventListener('click', handleToggleScreenOcr);
+  els.autoAnalyzeToggleBtn.addEventListener('click', handleToggleAutoAnalyze);
   els.toolsToggleBtn.addEventListener('click', toggleToolsPanel);
   els.toggleContent.addEventListener('click', toggleContentPreview);
   els.copyBtn.addEventListener('click', copyResponse);
@@ -635,6 +639,71 @@ function updateScreenOcrUI(active) {
     els.screenOcrStatus.className = 'reader-status off';
     els.screenOcrToggleBtn.textContent = '开启';
     els.screenOcrToggleBtn.className = 'btn-reader-off';
+  }
+}
+
+/* ========== 自动分析 ========== */
+
+let _autoAnalyzeTabId = null; // 当前监听的标签页ID
+let _autoAnalyzeTimer = null; // 防抖定时器
+
+/** 页面加载完成时触发自动分析 */
+function _onTabUpdated(tabId, changeInfo, tab) {
+  // 只监听当前活跃标签页的页面加载完成事件
+  if (tabId !== _autoAnalyzeTabId) return;
+  if (changeInfo.status !== 'complete') return;
+  // 跳过系统页面和扩展页面
+  if (!tab.url || tab.url.startsWith('chrome://') || tab.url.startsWith('edge://') ||
+      tab.url.startsWith('chrome-extension://')) return;
+
+  // 防抖：避免短时间内重复触发（如SPA路由跳转）
+  clearTimeout(_autoAnalyzeTimer);
+  _autoAnalyzeTimer = setTimeout(async () => {
+    if (state.isLoading) return;
+    showStatus('loading', '检测到页面变化，自动分析中...');
+    await handleQuickAnalyze();
+  }, 1500);
+}
+
+/** 标签页切换时更新监听目标 */
+function _onTabActivated(activeInfo) {
+  _autoAnalyzeTabId = activeInfo.tabId;
+}
+
+function handleToggleAutoAnalyze() {
+  state.autoAnalyze = !state.autoAnalyze;
+  updateAutoAnalyzeUI(state.autoAnalyze);
+
+  if (state.autoAnalyze) {
+    // 注册监听器
+    chrome.tabs.onUpdated.addListener(_onTabUpdated);
+    chrome.tabs.onActivated.addListener(_onTabActivated);
+    // 记录当前活跃标签页
+    chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
+      if (tab) _autoAnalyzeTabId = tab.id;
+    });
+    showStatus('success', '自动分析已开启——页面加载完成后将自动提取并分析');
+  } else {
+    // 移除监听器
+    chrome.tabs.onUpdated.removeListener(_onTabUpdated);
+    chrome.tabs.onActivated.removeListener(_onTabActivated);
+    clearTimeout(_autoAnalyzeTimer);
+    _autoAnalyzeTabId = null;
+    showStatus('success', '自动分析已关闭');
+  }
+}
+
+function updateAutoAnalyzeUI(active) {
+  if (active) {
+    els.autoAnalyzeStatus.textContent = '已开启';
+    els.autoAnalyzeStatus.className = 'reader-status on';
+    els.autoAnalyzeToggleBtn.textContent = '关闭';
+    els.autoAnalyzeToggleBtn.className = 'btn-reader-on';
+  } else {
+    els.autoAnalyzeStatus.textContent = '未开启';
+    els.autoAnalyzeStatus.className = 'reader-status off';
+    els.autoAnalyzeToggleBtn.textContent = '开启';
+    els.autoAnalyzeToggleBtn.className = 'btn-reader-off';
   }
 }
 
