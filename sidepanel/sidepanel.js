@@ -48,9 +48,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg.action === 'pageInteraction' && state.autoAnalyze && !state.isLoading) {
     showStatus('loading', '检测到页面交互，自动分析中...');
+    _pulseStatus();
     handleQuickAnalyze();
   }
 });
+
+/** 状态栏脉冲动画 */
+function _pulseStatus() {
+  els.statusBar.classList.remove('pulse');
+  void els.statusBar.offsetWidth;
+  els.statusBar.classList.add('pulse');
+}
 
 async function loadApiConfig() {
   return new Promise((resolve) => {
@@ -669,6 +677,7 @@ function _onTabUpdated(tabId, changeInfo, tab) {
   _autoAnalyzeTimer = setTimeout(async () => {
     if (state.isLoading) return;
     showStatus('loading', '检测到页面变化，自动分析中...');
+    _pulseStatus();
     await handleQuickAnalyze();
   }, 1500);
 }
