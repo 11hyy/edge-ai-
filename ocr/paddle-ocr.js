@@ -65,11 +65,13 @@ class PaddleOCR {
     if (!this.ready) throw new Error('OCR模型未初始化');
 
     const img = await this._loadImage(dataUrl);
+    if (img.width < 32 || img.height < 32) return '';
+
     const boxes = await this._detect(img);
 
     if (boxes.length === 0) return '';
 
-    // 逐区域识别，保留坐标
+    // 逐区域识别，保留坐标（用原图裁剪，不经增强处理）
     const items = [];
     for (const box of boxes) {
       const crop = this._cropImage(img, box);
@@ -79,22 +81,25 @@ class PaddleOCR {
 
     if (items.length === 0) return '';
 
-    // 按 y 坐标分行（y 差值小于行高 60% 视为同行）
+    // 按 y 坐标分行（y 差值小于两个框中较矮高度的 50% 视为同行）
     items.sort((a, b) => a.y - b.y);
     const rows = [];
     for (const item of items) {
-      const avgH = item.h;
       let placed = false;
       for (const row of rows) {
-        if (Math.abs(item.y - row.refY) < avgH * 0.6) {
+        const refH = row.avgH;
+        const threshold = Math.min(item.h, refH) * 0.5;
+        if (Math.abs(item.y - row.refY) < threshold) {
           row.items.push(item);
-          row.refY = (row.refY + item.y) / 2;
+          // 更新行参考 y 和平均高度
+          row.refY = (row.refY * (row.items.length - 1) + item.y) / row.items.length;
+          row.avgH = (row.avgH * (row.items.length - 1) + item.h) / row.items.length;
           placed = true;
           break;
         }
       }
       if (!placed) {
-        rows.push({ refY: item.y, items: [item] });
+        rows.push({ refY: item.y, avgH: item.h, items: [item] });
       }
     }
 
@@ -118,29 +123,91 @@ class PaddleOCR {
     return lines.join('\n');
   }
 
-  // ───────────────────────────────────────
+  // ────────────────────────────────────
   //  检测：预处理 → 推理 → DB 后处理 → 文本框
-  // ───────────────────────────────────────
+  // ────────────────────────────────────
+
+  /** 图像增强：CLAHE 风格对比度拉伸 + 边缘填充（参考 ChineseOCR_Lite） */
+  _enhanceImage(img) {
+    const padSize = 12; // 白边填充，解决边缘文字漏检
+    const eW = img.width + padSize * 2;
+    const eH = img.height + padSize * 2;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = eW;
+    canvas.height = eH;
+    const ctx = canvas.getContext('2d');
+
+    // 白色背景填充
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, eW, eH);
+
+    // 绘制原图到中央（带偏移）
+    ctx.drawImage(img, padSize, padSize);
+
+    // 读取像素，做 CLAHE 风格对比度拉伸
+    const imageData = ctx.getImageData(0, 0, eW, eH);
+    const pixels = imageData.data;
+
+    // 只从原图区域采样直方图（排除白边，避免 maxVal 恒为 255）
+    let minVal = 255, maxVal = 0;
+    for (let y = padSize; y < img.height + padSize; y++) {
+      for (let x = padSize; x < img.width + padSize; x++) {
+        const i = (y * eW + x) * 4;
+        const gray = 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
+        if (gray < minVal) minVal = gray;
+        if (gray > maxVal) maxVal = gray;
+      }
+    }
+
+    // 对比度拉伸（仅当范围过窄时，如低对比度文字）
+    if (maxVal - minVal > 20 && maxVal - minVal < 200) {
+      const scale = 255 / (maxVal - minVal);
+      for (let i = 0; i < pixels.length; i += 4) {
+        pixels[i]     = Math.min(255, Math.max(0, (pixels[i]     - minVal) * scale));
+        pixels[i + 1] = Math.min(255, Math.max(0, (pixels[i + 1] - minVal) * scale));
+        pixels[i + 2] = Math.min(255, Math.max(0, (pixels[i + 2] - minVal) * scale));
+      }
+      ctx.putImageData(imageData, 0, 0);
+    }
+
+    return canvas;
+  }
 
   async _detect(img) {
-    // 预处理：缩放到短边≥32 且 maxDim≤960
-    const [w, h] = this._detResize(img.width, img.height);
+    // 先将原图缩放到模型输入尺寸（1024以内），再做增强，大幅减少像素处理量
+    const [dlW, dlH] = this._detResize(img.width, img.height);
 
-    const tensor = this._imageToTensor(img, w, h,
+    // 缩放到检测尺寸
+    const resized = document.createElement('canvas');
+    resized.width = dlW;
+    resized.height = dlH;
+    const rCtx = resized.getContext('2d');
+    rCtx.drawImage(img, 0, 0, dlW, dlH);
+
+    // 在缩小后的图像上做增强（像素量仅为原图的 1/4~1/16）
+    const enhanced = this._enhanceImage(resized);
+
+    // 缩放到 32 对齐
+    const [w, h] = this._detResize(enhanced.width, enhanced.height);
+
+    const tensor = this._imageToTensor(enhanced, w, h,
       [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]);
 
     const inputName = this.detSession.inputNames[0];
     const feeds = { [inputName]: tensor };
 
     const results = await this.detSession.run(feeds);
-    const output = results[this.detSession.outputNames[0]]; // shape [1, 1, H, W]
+    const output = results[this.detSession.outputNames[0]];
 
-    return this._detPostProcess(output, img.width, img.height, w, h);
+    // 传递所有中间尺寸，后处理需要正确的坐标系转换
+    return this._detPostProcess(output, img.width, img.height, enhanced.width, enhanced.height, dlW, dlH, w, h);
   }
 
   /** 检测预处理：计算 resize 尺寸 */
   _detResize(origW, origH) {
-    const maxDim = 960;
+    // 参考 ChineseOCR_Lite：长边最大 1024（平衡精度与速度）
+    const maxDim = 1024;
     const minShort = 32;
     const ratio = Math.min(maxDim / Math.max(origW, origH), 1.0);
     let w = Math.max(Math.round(origW * ratio), minShort);
@@ -151,38 +218,52 @@ class PaddleOCR {
     return [w, h];
   }
 
-  /** DB 后处理：概率图 → 二值图 → 轮廓 → 文本框 */
-  _detPostProcess(output, origW, origH, modelW, modelH) {
-    const data = output.cpuData; // Float32Array
-    const shape = output.dims;   // [1, 1, H, W]
+  /** DB 后处理：概率图 → 二值图 → 轮廓 → 文本框（含 boxScore 过滤）
+   *  @param {number} origW/origH — 原始图片尺寸
+   *  @param {number} enhW/enhH — 增强后尺寸（缩放+白边填充）
+   *  @param {number} dlW/dlH — 第一次缩放的中间尺寸（增强前）
+   *  @param {number} modelW/modelH — 模型输入尺寸（32对齐后的最终尺寸）
+   */
+  _detPostProcess(output, origW, origH, enhW, enhH, dlW, dlH, modelW, modelH) {
+    const data = output.cpuData;
+    const shape = output.dims;
     const h = shape[2];
     const w = shape[3];
 
-    // 阈值二值化
+    // 阈值二值化（boxThresh=0.3）
     const threshold = 0.3;
     const bitmap = new Uint8Array(h * w);
     for (let i = 0; i < h * w; i++) {
       bitmap[i] = data[i] > threshold ? 1 : 0;
     }
 
-    // 找连通域（简化 BFS 4-邻域）
     const visited = new Uint8Array(h * w);
     const boxes = [];
+
+    // 模型坐标 → 增强图像坐标
+    const sxEnh = enhW / w;
+    const syEnh = enhH / h;
+    // 增强图像 → 中间缩放图像（减去白边）
+    const padSize = (enhW - dlW) / 2;
+    // 中间缩放图像 → 原图
+    const sxOrig = origW / dlW;
+    const syOrig = origH / dlH;
 
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const idx = y * w + x;
         if (bitmap[idx] === 0 || visited[idx] === 1) continue;
 
-        // BFS 提取连通域
         let minX = x, maxX = x, minY = y, maxY = y;
         let count = 0;
+        let scoreSum = 0;
         const queue = [[x, y]];
         visited[idx] = 1;
 
         while (queue.length > 0) {
           const [cx, cy] = queue.shift();
           count++;
+          scoreSum += data[cy * w + cx];
           if (cx < minX) minX = cx;
           if (cx > maxX) maxX = cx;
           if (cy < minY) minY = cy;
@@ -198,24 +279,43 @@ class PaddleOCR {
           }
         }
 
-        // 过滤太小区域（至少 10 像素高）
         const bw = maxX - minX + 1;
         const bh = maxY - minY + 1;
-        if (bh < 10 || bw < 5 || count < 40) continue;
+        if (bh < 8 || bw < 5 || count < 30) continue;
 
-        // 映射回原图坐标
-        const sx = origW / w;
-        const sy = origH / h;
+        const boxScore = scoreSum / count;
+        if (boxScore < 0.3) continue;
+
+        // 坐标系转换：模型 → 增强 → 中间缩放 → 原图
+        const enhX = Math.round(minX * sxEnh);
+        const enhY = Math.round(minY * syEnh);
+        const enhW2 = Math.round(bw * sxEnh);
+        const enhH2 = Math.round(bh * syEnh);
+
+        // 减去白边得到中间缩放坐标
+        const midX = Math.max(0, enhX - padSize);
+        const midY = Math.max(0, enhY - padSize);
+        const midW = enhW2;
+        const midH = enhH2;
+
+        // 缩放到原图坐标
+        const clampedX = Math.round(midX * sxOrig);
+        const clampedY = Math.round(midY * syOrig);
+        const clampedW = Math.round(midW * sxOrig);
+        const clampedH = Math.round(midH * syOrig);
+
+        if (clampedW <= 0 || clampedH <= 0) continue;
+        if (clampedX >= origW || clampedY >= origH) continue;
+
         boxes.push({
-          x: Math.round(minX * sx),
-          y: Math.round(minY * sy),
-          w: Math.round(bw * sx),
-          h: Math.round(bh * sy)
+          x: Math.max(0, clampedX),
+          y: Math.max(0, clampedY),
+          w: Math.min(origW - clampedX, clampedW),
+          h: Math.min(origH - clampedY, clampedH)
         });
       }
     }
 
-    // 按 y 坐标排序（从上到下），去重高度重叠的框
     boxes.sort((a, b) => a.y - b.y);
     return this._deduplicateBoxes(boxes);
   }
@@ -238,20 +338,21 @@ class PaddleOCR {
     return result;
   }
 
-  // ───────────────────────────────────────
-  //  识别：裁剪 → 预处理 → 推理 → CTC 解码
-  // ───────────────────────────────────────
+  // ─────────────────────────────────────
+  //  识别：裁剪（含 unClipRatio 膨胀）→ 预处理 → 推理 → CTC 解码
+  // ─────────────────────────────────────
 
   _cropImage(img, box) {
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
-    // 略微扩大裁剪区域
-    const padX = Math.round(box.w * 0.05);
-    const padY = Math.round(box.h * 0.05);
-    const sx = Math.max(0, box.x - padX);
-    const sy = Math.max(0, box.y - padY);
-    const sw = Math.min(img.width - sx, box.w + padX * 2);
-    const sh = Math.min(img.height - sy, box.h + padY * 2);
+    // unClipRatio 文本框膨胀（参考 ChineseOCR_Lite unClipRatio=1.5~2.0）
+    // 使用 1.5x 膨胀避免切断文字
+    const expandW = Math.round(box.w * 0.25); // (1.5-1)/2 = 0.25 各边
+    const expandH = Math.round(box.h * 0.25);
+    const sx = Math.max(0, box.x - expandW);
+    const sy = Math.max(0, box.y - expandH);
+    const sw = Math.min(img.width - sx, box.w + expandW * 2);
+    const sh = Math.min(img.height - sy, box.h + expandH * 2);
     canvas.width = sw;
     canvas.height = sh;
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
@@ -259,7 +360,7 @@ class PaddleOCR {
   }
 
   async _recognize(canvas) {
-    // 缩放到高度 48px，保持宽高比
+    // PP-OCRv5 rec 模型要求固定输入高度 48px
     const targetH = 48;
     const ratio = targetH / canvas.height;
     let w = Math.round(canvas.width * ratio);
@@ -277,7 +378,7 @@ class PaddleOCR {
     return this._ctcDecode(output);
   }
 
-  /** CTC greedy decode */
+  /** CTC greedy decode（正确处理连续重复字符） */
   _ctcDecode(output) {
     const data = output.cpuData; // Float32Array
     const dims = output.dims;     // [1, T, nclass]
@@ -296,11 +397,16 @@ class PaddleOCR {
         if (v > maxVal) { maxVal = v; maxIdx = c; }
       }
 
-      if (maxIdx > 0 && maxIdx < this.chars.length + 1 && maxIdx !== prev) {
-        result += this.chars[maxIdx - 1]; // idx 0 通常是 blank
-        prev = maxIdx;
-      } else if (maxIdx === 0) {
-        prev = -1; // blank resets repeat suppression
+      if (maxIdx === 0) {
+        // blank：重置 prev，允许下一帧输出任何字符
+        prev = -1;
+      } else if (maxIdx < this.chars.length + 1) {
+        if (maxIdx !== prev) {
+          // 新字符：直接输出
+          result += this.chars[maxIdx - 1];
+          prev = maxIdx;
+        }
+        // maxIdx === prev 时跳过（CTC 合并连续相同字符）
       }
     }
 

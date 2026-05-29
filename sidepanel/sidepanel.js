@@ -7,6 +7,9 @@ const state = {
   autoAnalyze: false     // 自动分析模式：检测页面加载完成后自动提取并分析
 };
 
+// 功能切换防抖锁（防止连续快速点击导致状态混乱）
+const _toggleBusy = new Set();
+
 /* ========== DOM 元素引用 ========== */
 const els = {
   quickAnalyzeBtn: document.getElementById('quickAnalyzeBtn'),
@@ -135,30 +138,21 @@ async function handleQuickAnalyze() {
 
     // 第1步：提取正文
     if (state.screenOcr) {
-      // 屏幕OCR模式：截图 + 本地OCR
       showStatus('loading', '正在截取屏幕并加载本地OCR引擎...');
       const ocrResult = await captureAndOcr(tab);
-      if (!ocrResult) return; // 错误已在 captureAndOcr 中显示
-      state.pageData = ocrResult;
+      if (!ocrResult) return;
+      state.pageData = {
+        title: tab.title || '屏幕OCR',
+        url: tab.url || '',
+        content: ocrResult,
+        length: ocrResult.length,
+        truncated: false
+      };
     } else {
-      // 标准DOM提取
       showStatus('loading', '正在提取页面内容...');
-      let response;
-      try {
-        response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
-      } catch {
-        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
-        try {
-          response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
-        } catch {
-          response = null;
-        }
-      }
-      if (!response || !response.success) {
-        showStatus('error', response?.error || '内容提取失败，请刷新后重试');
-        return;
-      }
-      state.pageData = response.data;
+      const pageData = await extractDomContent(tab);
+      if (!pageData) return;
+      state.pageData = pageData;
     }
 
     updatePageInfo();
@@ -175,6 +169,26 @@ async function handleQuickAnalyze() {
   }
 }
 
+/** DOM 提取 */
+async function extractDomContent(tab) {
+  let response;
+  try {
+    response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
+  } catch {
+    try {
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+      response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
+    } catch {
+      response = null;
+    }
+  }
+  if (!response || !response.success) {
+    showStatus('error', response?.error || '内容提取失败，请刷新后重试');
+    return null;
+  }
+  return response.data;
+}
+
 /* ========== 读取页面内容 ========== */
 async function handleReadPage() {
   els.readPageBtn.disabled = true;
@@ -183,31 +197,21 @@ async function handleReadPage() {
 
   try {
     if (state.screenOcr) {
-      // 屏幕OCR模式
       showStatus('loading', '正在截取屏幕并加载本地OCR引擎...');
       const ocrResult = await captureAndOcr(tab);
       if (!ocrResult) return;
-      state.pageData = ocrResult;
+      state.pageData = {
+        title: tab.title || '屏幕OCR',
+        url: tab.url || '',
+        content: ocrResult,
+        length: ocrResult.length,
+        truncated: false
+      };
     } else {
-      // 标准DOM提取
       showStatus('loading', '正在提取页面内容...');
-      let response;
-      try {
-        response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
-      } catch {
-        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
-        try {
-          response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
-        } catch {
-          showStatus('error', '无法读取页面内容，请确认当前页面不是系统页面或扩展页面');
-          return;
-        }
-      }
-      if (!response || !response.success) {
-        showStatus('error', response?.error || '内容提取失败，请刷新页面后重试');
-        return;
-      }
-      state.pageData = response.data;
+      const pageData = await extractDomContent(tab);
+      if (!pageData) return;
+      state.pageData = pageData;
     }
 
     updatePageInfo();
@@ -265,8 +269,38 @@ async function handleSendToAI() {
 
   state.isLoading = true;
   els.sendBtn.disabled = true;
+  els.quickAnalyzeBtn.disabled = true;
   els.responseArea.classList.remove('hidden');
-  els.responseContent.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:20px;">正在分析中...</p>';
+
+  // 动画加载指示器
+  const loadingHtml = `
+    <div class="ai-loading">
+      <div class="ai-loading-dots"><span></span><span></span><span></span></div>
+      <div class="ai-loading-stage" id="loadingStage">正在连接 AI 服务...</div>
+    </div>`;
+  els.responseContent.innerHTML = loadingHtml;
+
+  // 阶段文字轮换
+  const stages = [
+    { delay: 0,    text: '正在连接 AI 服务...' },
+    { delay: 1500, text: '正在分析网页内容...' },
+    { delay: 4000, text: '正在等待模型回复...' },
+    { delay: 8000, text: '内容较长，请耐心等待...' },
+    { delay: 15000, text: '仍在生成中...' },
+    { delay: 30000, text: '模型推理中，即将完成...' }
+  ];
+  const stageTimers = [];
+  const updateStage = (text) => {
+    const el = document.getElementById('loadingStage');
+    if (el) { el.style.opacity = '0'; setTimeout(() => { if (el) { el.textContent = text; el.style.opacity = '1'; } }, 200); }
+  };
+
+  // 安排阶段切换
+  stages.forEach(({ delay, text }) => {
+    if (delay > 0) {
+      stageTimers.push(setTimeout(() => updateStage(text), delay));
+    }
+  });
 
   showStatus('loading', 'AI 正在分析网页内容...');
 
@@ -353,8 +387,10 @@ async function handleSendToAI() {
     }
     els.responseContent.innerHTML = `<p style="color:var(--error);">${escapeHtml(err.message || '未知错误')}</p>`;
   } finally {
+    stageTimers.forEach(clearTimeout);
     state.isLoading = false;
     els.sendBtn.disabled = false;
+    els.quickAnalyzeBtn.disabled = false;
   }
 }
 
@@ -484,6 +520,8 @@ function toggleToolsPanel() {
 
 /* ========== 阅读模式 ========== */
 async function handleToggleReaderMode() {
+  if (_toggleBusy.has('reader')) return;
+  _toggleBusy.add('reader');
   els.readerToggleBtn.disabled = true;
 
   try {
@@ -512,6 +550,7 @@ async function handleToggleReaderMode() {
     }
   } finally {
     els.readerToggleBtn.disabled = false;
+    _toggleBusy.delete('reader');
   }
 }
 
@@ -540,6 +579,8 @@ function updateReaderUI(active) {
 
 /* ========== 侧边栏适配 ========== */
 async function handleToggleSidebarAdapt() {
+  if (_toggleBusy.has('sidebar')) return;
+  _toggleBusy.add('sidebar');
   els.sidebarAdaptToggleBtn.disabled = true;
 
   try {
@@ -568,6 +609,7 @@ async function handleToggleSidebarAdapt() {
     }
   } finally {
     els.sidebarAdaptToggleBtn.disabled = false;
+    _toggleBusy.delete('sidebar');
   }
 }
 
@@ -599,14 +641,31 @@ function updateSidebarAdaptUI(active) {
 let _ocrMsgId = 0;
 const _ocrPending = {}; // id → { resolve, reject, onProgress }
 
-/** 向 OCR 沙盒发送消息并等待响应 */
+/** 向 OCR 沙盒发送消息并等待响应（120秒超时） */
 function _sendToSandbox(data, onProgress) {
   return new Promise((resolve, reject) => {
     const id = ++_ocrMsgId;
+    let settled = false;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      window.removeEventListener('message', handler);
+      delete _ocrPending[id];
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('OCR 推理超时（120秒），请检查页面内容是否过长'));
+    }, 120000);
+
     _ocrPending[id] = { resolve, reject, onProgress };
 
     const iframe = document.getElementById('ocrSandbox');
     if (!iframe || !iframe.contentWindow) {
+      settled = true;
+      cleanup();
       reject(new Error('OCR 沙盒页面未就绪，请重新加载扩展'));
       return;
     }
@@ -618,12 +677,14 @@ function _sendToSandbox(data, onProgress) {
       if (msg.type === 'progress') {
         if (onProgress) onProgress(msg.msg);
       } else if (msg.type === 'result') {
-        window.removeEventListener('message', handler);
-        delete _ocrPending[id];
+        if (settled) return;
+        settled = true;
+        cleanup();
         resolve(msg.text);
       } else if (msg.type === 'error') {
-        window.removeEventListener('message', handler);
-        delete _ocrPending[id];
+        if (settled) return;
+        settled = true;
+        cleanup();
         reject(new Error(msg.message));
       }
     };
@@ -633,42 +694,47 @@ function _sendToSandbox(data, onProgress) {
   });
 }
 
-/** 滚动截图并纵向拼接，捕获完整页面内容 */
+/** 滚动截图并纵向拼接，捕获完整页面内容（最多3张，避免超长页面） */
 async function _scrollAndCapture(tab) {
   const screenshots = [];
+  const maxScreenshots = 3;
 
-  // 截取第一屏
-  const first = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 85 });
+  // 截取第一屏（PNG 无损，保留文字锐度）
+  showStatus('loading', '正在截图(1/3)...');
+  const first = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
   if (!first) return null;
   screenshots.push(first);
 
   // 滚动截取后续屏幕
-  let atBottom = false;
-  while (!atBottom) {
+  let lastScrollY = -1;
+  for (let i = 1; i < maxScreenshots; i++) {
     const result = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: () => {
         const before = window.scrollY;
         window.scrollBy(0, window.innerHeight * 0.85);
-        return { atBottom: window.scrollY === before };
+        return { scrollY: window.scrollY, atBottom: window.scrollY === before };
       }
     });
-    atBottom = result?.[0]?.result?.atBottom ?? true;
-    if (atBottom) break;
 
-    await new Promise(r => setTimeout(r, 300)); // 等待渲染
-    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 85 });
+    const { scrollY, atBottom } = result?.[0]?.result || {};
+    if (atBottom || scrollY === lastScrollY) break;
+    lastScrollY = scrollY;
+
+    showStatus('loading', `正在截图(${i + 1}/3)...`);
+    await new Promise(r => setTimeout(r, 300));
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
     if (dataUrl) screenshots.push(dataUrl);
-    if (screenshots.length >= 10) break; // 最多10张，避免过长
   }
 
+  showStatus('loading', '截图完成，准备OCR...');
   // 滚动回顶部
   await chrome.scripting.executeScript({
     target: { tabId: tab.id },
     func: () => window.scrollTo(0, 0)
   });
 
-  if (screenshots.length === 1) return screenshots[0]; // 只有一张，无需拼接
+  if (screenshots.length === 1) return screenshots[0];
 
   // 纵向拼接所有截图
   showStatus('loading', '正在拼接 ' + screenshots.length + ' 张截图...');
@@ -689,8 +755,8 @@ function _stitchImages(dataUrls) {
           // 所有图片加载完成，开始拼接
           const totalW = Math.max(...images.map(i => i.width));
           const totalH = images.reduce((sum, i) => sum + i.height, 0);
-          // 估算重叠区域（约10%）
-          const overlap = Math.round(images[0].height * 0.1);
+          // 重叠区域15%，避免切断文字行
+          const overlap = Math.round(images[0].height * 0.15);
           const finalH = totalH - overlap * (images.length - 1);
 
           const canvas = document.createElement('canvas');
@@ -704,7 +770,7 @@ function _stitchImages(dataUrls) {
             y += img.height - (idx < images.length - 1 ? overlap : 0);
           });
 
-          resolve(canvas.toDataURL('image/jpeg', 0.85));
+          resolve(canvas.toDataURL('image/png'));
         }
       };
       img.onerror = reject;
@@ -713,42 +779,35 @@ function _stitchImages(dataUrls) {
   });
 }
 
-/** 截取当前标签页可见区域，通过沙盒中的本地PaddleOCR识别文字（ONNX推理，完全离线） */
+/** 截取当前标签页可见区域，通过沙盒中的本地PaddleOCR识别文字（ONNX推理，完全离线），返回纯文本 */
 async function captureAndOcr(tab) {
   try {
-    showStatus('loading', '正在截取屏幕...');
     const dataUrl = await _scrollAndCapture(tab);
     if (!dataUrl) {
-      showStatus('error', '屏幕截图失败，请确认当前页面不是系统页面');
+      showStatus('error', '截图失败，请确认页面可见且未最小化');
       return null;
     }
 
+    showStatus('loading', '正在加载本地OCR模型并推理...');
     const basePath = chrome.runtime.getURL('ocr/');
     const text = await _sendToSandbox({ basePath, dataUrl }, (msg) => {
-      showStatus('loading', '加载OCR模型：' + msg);
+      showStatus('loading', 'OCR: ' + msg);
     });
 
-    showStatus('loading', '正在本地OCR识别屏幕文字...');
-
     if (!text || !text.trim()) {
-      showStatus('error', '屏幕OCR未识别到文字，当前页面可能不含可见文本');
+      showStatus('error', 'OCR 未识别到文字，请尝试DOM提取模式');
       return null;
     }
-
-    return {
-      title: tab.title || '屏幕OCR',
-      url: tab.url || '',
-      content: text,
-      length: text.length,
-      truncated: false
-    };
+    return text;
   } catch (err) {
-    showStatus('error', '屏幕OCR失败：' + (err.message || '未知错误'));
+    showStatus('error', 'OCR 失败：' + (err.message || '未知错误'));
     return null;
   }
 }
 
 function handleToggleScreenOcr() {
+  if (_toggleBusy.has('ocr')) return;
+  _toggleBusy.add('ocr');
   state.screenOcr = !state.screenOcr;
   updateScreenOcrUI(state.screenOcr);
   if (state.screenOcr) {
@@ -756,6 +815,7 @@ function handleToggleScreenOcr() {
   } else {
     showStatus('success', '已切换为标准DOM提取模式');
   }
+  setTimeout(() => _toggleBusy.delete('ocr'), 300);
 }
 
 function updateScreenOcrUI(active) {
@@ -804,47 +864,45 @@ async function _autoPollTick() {
     if (!tab || !tab.url || tab.url.startsWith('chrome://') ||
         tab.url.startsWith('edge://') || tab.url.startsWith('chrome-extension://')) return;
 
+    // 哈希比对：始终用 DOM 提取（轻量、不滚动干扰用户）
     let content = '';
-    if (state.screenOcr) {
-      const ocrResult = await captureAndOcr(tab);
-      if (ocrResult) content = ocrResult.content;
-    } else {
-      let response;
-      try {
-        response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
-      } catch {
-        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
-        try { response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' }); }
-        catch { response = null; }
-      }
-      if (response && response.success) content = response.data.content;
+    let response;
+    try {
+      response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' });
+    } catch {
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+      try { response = await chrome.tabs.sendMessage(tab.id, { action: 'extractContent' }); }
+      catch { response = null; }
     }
+    if (response && response.success) content = response.data.content;
 
     if (!content) return;
 
     const hash = _contentHash(content);
-    const len = content.length;
     const changed = (hash !== _lastContentHash);
 
-    // 始终更新哈希，确保 AI 返回后能检测到最新变化
     _lastContentHash = hash;
-    _lastContentLen = len;
 
     // AI 响应中则跳过分析，但哈希已更新
     if (state.isLoading) return;
 
-    if (changed && _lastContentHash !== '') {
+    if (changed) {
       showStatus('loading', '检测到页面内容变化，自动分析中...');
       _pulseStatus();
 
       if (state.screenOcr) {
-        const [tab2] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (tab2) {
-          const ocrResult = await captureAndOcr(tab2);
-          if (ocrResult) state.pageData = ocrResult;
+        const ocrResult = await captureAndOcr(tab);
+        if (ocrResult) {
+          state.pageData = {
+            title: tab.title || '屏幕OCR',
+            url: tab.url || '',
+            content: ocrResult,
+            length: ocrResult.length,
+            truncated: false
+          };
         }
       } else {
-        state.pageData = { title: tab.title || '', url: tab.url || '', content, length: len, truncated: false };
+        state.pageData = { title: tab.title || '', url: tab.url || '', content, length: response?.data?.length || content.length, truncated: false };
       }
       updatePageInfo();
       await handleSendToAI();
@@ -856,6 +914,8 @@ async function _autoPollTick() {
 }
 
 function handleToggleAutoAnalyze() {
+  if (_toggleBusy.has('auto')) return;
+  _toggleBusy.add('auto');
   state.autoAnalyze = !state.autoAnalyze;
   updateAutoAnalyzeUI(state.autoAnalyze);
 
@@ -873,6 +933,7 @@ function handleToggleAutoAnalyze() {
     _autoPollTimer = setInterval(_autoPollTick, seconds * 1000);
     _autoPollTick();
     showStatus('success', '自动分析已开启——每 ' + seconds + ' 秒检测，持续 200 秒');
+    setTimeout(() => _toggleBusy.delete('auto'), 500);
   } else {
     clearInterval(_autoPollTimer);
     _autoPollTimer = null;
@@ -881,6 +942,7 @@ function handleToggleAutoAnalyze() {
     _autoAnalyzeStart = 0;
     els.autoAnalyzeInterval.disabled = false;
     showStatus('success', '自动分析已关闭');
+    _toggleBusy.delete('auto');
   }
 }
 

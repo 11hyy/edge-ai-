@@ -38,12 +38,6 @@
       <div id="contentPreview" class="content-preview hidden"></div>
     </div>
 
-    <!-- 自定义指令 -->
-    <div class="prompt-area">
-      <input type="text" id="promptInput"
-             placeholder="自定义指令（可选）：例如「总结核心观点」">
-    </div>
-
     <!-- 状态提示 -->
     <div id="statusBar" class="status-bar hidden"></div>
 
@@ -56,13 +50,18 @@
       <div id="responseContent" class="response-content markdown-body"></div>
     </div>
 
-    <!-- 更多工具（二级折叠面板） -->
+    <!-- 更多工具 -->
     <div class="tools-panel">
-      <button id="toolsToggleBtn" class="tools-toggle">
+      <button id="toolsToggleBtn" class="tools-toggle-btn">
         <span>更多工具</span>
         <span id="toolsArrow" class="tools-arrow">▸</span>
       </button>
       <div id="toolsBody" class="tools-body collapsed">
+        <div class="reader-section">
+          <span class="reader-label">自定义指令</span>
+          <input type="text" id="promptInput" class="prompt-input"
+                 placeholder="例如「总结核心观点」">
+        </div>
         <div class="reader-section">
           <span class="reader-label">自动分析</span>
           <input id="autoAnalyzeInterval" type="number" min="1" max="60" value="2" class="interval-input" title="检测间隔（秒）">

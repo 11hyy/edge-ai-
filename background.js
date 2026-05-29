@@ -16,6 +16,23 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     fetchImageAsBase64(request.url).then(sendResponse);
     return true; // 异步响应
   }
+
+  // 阅读模式：启用/禁用网络层拦截规则
+  if (request.action === 'enableReaderRules') {
+    chrome.declarativeNetRequest.updateEnabledRulesets({
+      enableRulesetIds: ['reader_rules']
+    }).then(() => sendResponse({ success: true }))
+      .catch(err => sendResponse({ success: false, error: err.message }));
+    return true;
+  }
+
+  if (request.action === 'disableReaderRules') {
+    chrome.declarativeNetRequest.updateEnabledRulesets({
+      disableRulesetIds: ['reader_rules']
+    }).then(() => sendResponse({ success: true }))
+      .catch(err => sendResponse({ success: false, error: err.message }));
+    return true;
+  }
 });
 
 async function fetchImageAsBase64(url) {

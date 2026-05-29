@@ -7,6 +7,7 @@
 let readerModeActive = false;
 let readerStyleEl = null;
 const readerHiddenEls = [];
+let _readerScriptObserver = null; // DOM层：监听动态插入的script标签
 
 // ==================== 侧边栏适配状态 ====================
 let sidebarAdaptActive = false;
@@ -187,7 +188,8 @@ function extractTextFromElement(el) {
 }
 
 function extractParagraphs(node, result) {
-  const blockTags = new Set(['P', 'DIV', 'SECTION', 'ARTICLE', 'LI', 'TD', 'TH', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'TR']);
+  const blockTags = new Set(['P', 'SECTION', 'ARTICLE', 'LI', 'TD', 'TH', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'TR']);
+  // DIV 不在此列：太通用，会嵌套大量子元素，textContent 会合并所有内容
 
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) {
@@ -368,6 +370,22 @@ function enableReaderMode() {
     }
   }
 
+  // DOM层：实时移除动态插入的<script>标签（仅监听head和body，避免全树遍历卡死）
+  _readerScriptObserver = new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      for (const node of mutation.addedNodes) {
+        if (node.nodeType === Node.ELEMENT_NODE && node.tagName === 'SCRIPT') {
+          node.remove();
+        }
+      }
+    }
+  });
+  if (document.head) _readerScriptObserver.observe(document.head, { childList: true });
+  if (document.body) _readerScriptObserver.observe(document.body, { childList: true, subtree: true });
+
+  // 网络层：启用 declarativeNetRequest 规则拦截脚本资源
+  chrome.runtime.sendMessage({ action: 'enableReaderRules' }).catch(() => {});
+
   readerModeActive = true;
   return { success: true, mode: 'on', floatHidden: readerHiddenEls.length };
 }
@@ -376,6 +394,12 @@ function disableReaderMode() {
   if (!readerModeActive) return { success: false, message: '阅读模式未开启' };
 
   if (readerStyleEl) { readerStyleEl.remove(); readerStyleEl = null; }
+
+  // 停止 DOM 层监听
+  if (_readerScriptObserver) { _readerScriptObserver.disconnect(); _readerScriptObserver = null; }
+
+  // 禁用网络层拦截规则
+  chrome.runtime.sendMessage({ action: 'disableReaderRules' }).catch(() => {});
 
   for (const el of readerHiddenEls) {
     el.style.display = '';
@@ -488,11 +512,13 @@ function detectImages() {
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'ping') {
     sendResponse({ success: true });
+    return false;
   }
 
   if (request.action === 'extractContent') {
     try { sendResponse({ success: true, data: extractContent() }); }
     catch (err) { sendResponse({ success: false, error: '提取失败：' + err.message }); }
+    return false;
   }
 
   if (request.action === 'deepExtract') {
@@ -505,32 +531,38 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'toggleReaderMode') {
     try { sendResponse(toggleReaderMode()); }
     catch (err) { sendResponse({ success: false, error: '阅读模式切换失败：' + err.message }); }
+    return false;
   }
 
   if (request.action === 'getReaderState') {
     sendResponse({ active: readerModeActive });
+    return false;
   }
 
   if (request.action === 'toggleSidebarAdapt') {
     try { sendResponse(toggleSidebarAdapt()); }
     catch (err) { sendResponse({ success: false, error: '侧边栏适配切换失败：' + err.message }); }
+    return false;
   }
 
   if (request.action === 'getSidebarAdaptState') {
     sendResponse({ active: sidebarAdaptActive });
+    return false;
   }
 
   if (request.action === 'detectImages') {
     try { sendResponse({ success: true, images: detectImages() }); }
     catch (err) { sendResponse({ success: false, error: '图片检测失败：' + err.message }); }
+    return false;
   }
 
   if (request.action === 'toggleFloating') {
     try { toggleFloat(); sendResponse({ success: true }); }
     catch (err) { sendResponse({ success: false, error: err.message }); }
+    return false;
   }
 
-  return true;
+  return false;
 });
 
 // ==================== 悬浮窗 ====================
