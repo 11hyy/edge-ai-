@@ -226,7 +226,13 @@ function updatePageInfo() {
   const data = state.pageData;
   els.pageTitle.textContent = data.title;
   els.pageTitle.title = data.title;
-  els.pageLength.textContent = `${data.length} 字符${data.truncated ? '（已截断）' : ''}`;
+  const truncNote = data.truncated ? '（已截断，超长内容未包含）' : '';
+  els.pageLength.textContent = `${data.length} 字符${truncNote}`;
+  if (data.truncated) {
+    els.pageLength.style.color = 'var(--warning, #e67e22)';
+  } else {
+    els.pageLength.style.color = '';
+  }
 
   // 预览内容格式与 AI 提交格式一致
   const userPrompt = els.promptInput.value.trim();

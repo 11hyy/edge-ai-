@@ -213,18 +213,19 @@ function extractParagraphs(node, result) {
 }
 
 function buildResult(text) {
-  const maxLength = 8000;
+  // 长文本上限 24000 字符，避免 AI 上下文溢出
+  const maxLength = 24000;
 
-  // ── 去重：移除重复段落，相同内容只保留首次出现 ──
+  // ── 去重：移除重复段落（Jaccard ≥ 90% 判为重复，比之前更保守）──
   let content = deduplicateParagraphs(text);
 
   let truncated = false;
   if (content.length > maxLength) {
-    const breakPoints = ['. ', '。', '！', '？', '\n', ' '];
+    const breakPoints = ['\n\n', '。', '！', '？', '\n', '. '];
     let cutAt = maxLength;
     for (const bp of breakPoints) {
       const idx = content.lastIndexOf(bp, maxLength);
-      if (idx > maxLength * 0.7) { cutAt = idx + bp.length; break; }
+      if (idx > maxLength * 0.6) { cutAt = idx + bp.length; break; }
     }
     content = content.substring(0, cutAt).trim();
     truncated = true;
@@ -287,14 +288,14 @@ function isDuplicateBlock(text, seen) {
       continue;
     }
 
-    // 长文本：单词集合 Jaccard 相似度 ≥ 80% 判为重复
+    // 长文本：Jaccard ≥ 90% 判为重复（保守阈值，保护学术/技术内容）
     const words = new Set(fp.split(/\s+/));
     let overlap = 0;
     for (const w of words) {
       if (s.words.has(w)) overlap++;
     }
     const ratio = overlap / Math.min(words.size, s.words.size);
-    if (ratio >= 0.8) return true;
+    if (ratio >= 0.9) return true;
   }
 
   return false;
