@@ -175,9 +175,11 @@ function extractTextFromElement(el) {
     '.cookie', '.consent', '.popup', '.modal',
     '.pagination', '.page-nav',
     '.author-bio', '.meta', '.posted',
-    // 教育平台内嵌AI助手（小U学伴等）
+    // 教育平台内嵌AI助手（小U学伴/QChat等）
     '[class*="ai-assistant"]', '[class*="chatbot"]', '[class*="robot"]',
-    '[class*="assistant-wrap"]', '[class*="aiHelper"]', '[class*="AiHelper"]'
+    '[class*="assistant-wrap"]', '[class*="aiHelper"]', '[class*="AiHelper"]',
+    '[class*="QChat"]', '[class*="qchat"]', '[class*="chat-container"]',
+    '[class*="ai-chat"]', '[class*="chat-panel"]', '[class*="chat-window"]'
   ];
   clone.querySelectorAll(noiseSelectors.join(',')).forEach(el => el.remove());
 
@@ -187,7 +189,9 @@ function extractTextFromElement(el) {
   // 过滤内嵌 AI 助手打招呼内容
   const aiChatPatterns = [
     /我是.*(?:学伴|助手|小[Uu])/, /很高兴.*(?:一起学习|为你服务)/,
-    /(?:学习|问题|困惑).*(?:告诉|问)我/, /我是你的.*助手/
+    /(?:学习|问题|困惑).*(?:告诉|问)我/, /我是你的.*助手/,
+    /(?:你好|嗨|嘿).*(?:同学|小伙伴|朋友)/, /(?:AI|Ai|ai).*(?:助手|学伴)/,
+    /assistantVisible|QChat|qchat/
   ];
   const filtered = paragraphs.filter(p => {
     for (const re of aiChatPatterns) {
