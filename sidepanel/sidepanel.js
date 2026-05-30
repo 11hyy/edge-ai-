@@ -243,7 +243,7 @@ function updatePageInfo() {
     `<div><strong>标题：</strong>${esc(data.title)}</div>` +
     `<div><strong>网址：</strong>${esc(data.url)}</div>` +
     `<div style="margin-top:4px;"><strong>正文内容：</strong></div>` +
-    `<div style="margin-bottom:4px;">${esc(data.content)}</div>` +
+    `<div style="margin-bottom:4px;white-space:pre-wrap;">${esc(data.content)}</div>` +
     `<div style="color:var(--accent);">${esc(userPrompt || defaultPrompt)}</div>`;
   els.contentPreview.innerHTML = preview;
 

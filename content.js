@@ -174,7 +174,10 @@ function extractTextFromElement(el) {
     '.related', '.recommend', '.suggestion',
     '.cookie', '.consent', '.popup', '.modal',
     '.pagination', '.page-nav',
-    '.author-bio', '.meta', '.posted'
+    '.author-bio', '.meta', '.posted',
+    // 教育平台内嵌AI助手（小U学伴等）
+    '[class*="ai-assistant"]', '[class*="chatbot"]', '[class*="robot"]',
+    '[class*="assistant-wrap"]', '[class*="aiHelper"]', '[class*="AiHelper"]'
   ];
   clone.querySelectorAll(noiseSelectors.join(',')).forEach(el => el.remove());
 
@@ -195,21 +198,21 @@ function extractParagraphs(node, result) {
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) {
       const text = child.textContent.replace(/\s+/g, ' ').trim();
-      if (text.length >= 10) result.push(text);
+      // 文本节点最低 3 字符，确保"判断题""分值：10分"等关键信息不丢失
+      if (text.length >= 3) result.push(text);
     } else if (child.nodeType === Node.ELEMENT_NODE) {
       const tag = child.tagName;
       if (tag === 'PRE') {
-        // 代码块保留内部换行，不做空格压缩
         const text = child.textContent.trim();
-        if (text.length >= 10) result.push(text);
+        if (text.length >= 5) result.push(text);
       } else if (blockTags.has(tag)) {
-        const minLen = headingTags.has(tag) ? 5 : 10;
+        const minLen = headingTags.has(tag) ? 3 : 6;
         const text = child.textContent.replace(/\s+/g, ' ').trim();
         if (text.length >= minLen) result.push(text);
       } else if (tag === 'UL' || tag === 'OL') {
         for (const li of child.children) {
           const text = li.textContent.replace(/\s+/g, ' ').trim();
-          if (text.length >= 5) result.push('• ' + text);
+          if (text.length >= 3) result.push('• ' + text);
         }
       } else if (tag !== 'BR') {
         extractParagraphs(child, result);
