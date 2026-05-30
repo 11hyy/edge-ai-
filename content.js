@@ -189,21 +189,27 @@ function extractTextFromElement(el) {
 
 function extractParagraphs(node, result) {
   const blockTags = new Set(['P', 'SECTION', 'ARTICLE', 'LI', 'TD', 'TH', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'TR']);
+  const headingTags = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
   // DIV 不在此列：太通用，会嵌套大量子元素，textContent 会合并所有内容
 
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) {
       const text = child.textContent.replace(/\s+/g, ' ').trim();
-      if (text.length >= 15) result.push(text);
+      if (text.length >= 10) result.push(text);
     } else if (child.nodeType === Node.ELEMENT_NODE) {
       const tag = child.tagName;
-      if (blockTags.has(tag)) {
+      if (tag === 'PRE') {
+        // 代码块保留内部换行，不做空格压缩
+        const text = child.textContent.trim();
+        if (text.length >= 10) result.push(text);
+      } else if (blockTags.has(tag)) {
+        const minLen = headingTags.has(tag) ? 5 : 10;
         const text = child.textContent.replace(/\s+/g, ' ').trim();
-        if (text.length >= 15) result.push(text);
+        if (text.length >= minLen) result.push(text);
       } else if (tag === 'UL' || tag === 'OL') {
         for (const li of child.children) {
           const text = li.textContent.replace(/\s+/g, ' ').trim();
-          if (text.length >= 10) result.push('• ' + text);
+          if (text.length >= 5) result.push('• ' + text);
         }
       } else if (tag !== 'BR') {
         extractParagraphs(child, result);
