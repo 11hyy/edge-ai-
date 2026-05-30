@@ -236,7 +236,7 @@ function updatePageInfo() {
 
   // 预览内容格式与 AI 提交格式一致
   const userPrompt = els.promptInput.value.trim();
-  const defaultPrompt = '请对以上网页内容进行分析总结';
+  const defaultPrompt = '';
   const esc = escapeHtml;
   const preview =
     `<div style="color:var(--text-muted);margin-bottom:4px;">以下是我从网页中提取的内容：</div>` +
@@ -311,7 +311,7 @@ async function handleSendToAI() {
   showStatus('loading', 'AI 正在分析网页内容...');
 
   const userPrompt = els.promptInput.value.trim();
-  const defaultPrompt = '请对以上网页内容进行分析总结';
+  const defaultPrompt = '';
   const systemPrompt = state.apiConfig.systemPrompt || getDefaultConfig().systemPrompt;
 
   const textContent = `以下是我从网页中提取的内容：\n\n标题：${state.pageData.title}\n网址：${state.pageData.url}\n\n正文内容：\n${state.pageData.content}\n\n${userPrompt || defaultPrompt}`;
