@@ -187,6 +187,9 @@ function extractTextFromElement(el) {
   const paragraphs = [];
   extractParagraphs(clone, paragraphs);
 
+  // 合并选项短前缀（A、 → A、HTML）
+  const merged = mergeOptionPrefixes(paragraphs);
+
   // 过滤内嵌 AI 助手打招呼内容
   const aiChatPatterns = [
     /我是.*(?:学伴|助手|小[Uu])/, /很高兴.*(?:一起学习|为你服务)/,
@@ -194,7 +197,7 @@ function extractTextFromElement(el) {
     /(?:你好|嗨|嘿).*(?:同学|小伙伴|朋友)/, /(?:AI|Ai|ai).*(?:助手|学伴)/,
     /assistantVisible|QChat|qchat/
   ];
-  const filtered = paragraphs.filter(p => {
+  const filtered = merged.filter(p => {
     for (const re of aiChatPatterns) {
       if (re.test(p)) return false;
     }
@@ -205,6 +208,26 @@ function extractTextFromElement(el) {
     return clone.textContent.replace(/\s+/g, ' ').trim();
   }
   return filtered.join('\n\n');
+}
+
+/** 将 "A、" 后紧跟 "HTML" 这种分离的选项合并为 "A、HTML" */
+function mergeOptionPrefixes(paragraphs) {
+  if (paragraphs.length < 2) return paragraphs;
+  const result = [];
+  for (let i = 0; i < paragraphs.length; i++) {
+    const p = paragraphs[i];
+    // 短前缀（A、 B、 1、 ① 等）+ 后一行不是短前缀 → 合并
+    if (p.length <= 6 && /^[A-Za-z0-9①②③④⑤⑥⑦⑧]?[\.、．）\)\s]+$/.test(p) && i + 1 < paragraphs.length) {
+      const next = paragraphs[i + 1];
+      if (next.length > 6 || !/^[A-Za-z0-9①②③④⑤⑥⑦⑧]?[\.、．）\)\s]+$/.test(next)) {
+        result.push(p + next);
+        i++;
+        continue;
+      }
+    }
+    result.push(p);
+  }
+  return result;
 }
 
 function extractParagraphs(node, result) {
