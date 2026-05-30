@@ -175,9 +175,10 @@ function extractTextFromElement(el) {
     '.cookie', '.consent', '.popup', '.modal',
     '.pagination', '.page-nav',
     '.author-bio', '.meta', '.posted',
-    // 教育平台内嵌AI助手（小U学伴/QChat等）
+    // 教育平台内嵌AI助手（小U学伴/QChat/青软U+平台）
+    '#qst_ai_container', '.qst-ai-container', '.qchat-wrapper',
     '[class*="ai-assistant"]', '[class*="chatbot"]', '[class*="robot"]',
-    '[class*="assistant-wrap"]', '[class*="aiHelper"]', '[class*="AiHelper"]',
+    '[class*="assistant-wrap"]', '[class*="aiHelper"]',
     '[class*="QChat"]', '[class*="qchat"]', '[class*="chat-container"]',
     '[class*="ai-chat"]', '[class*="chat-panel"]', '[class*="chat-window"]'
   ];
