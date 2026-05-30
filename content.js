@@ -265,7 +265,7 @@ function buildResult(text) {
  * 解决同一段文字在正文、摘要、推荐位等多次出现的问题
  */
 function deduplicateParagraphs(text) {
-  const blocks = text.split('\n\n').filter(b => b.trim().length >= 15);
+  const blocks = text.split('\n\n').filter(b => b.trim().length >= 2);
   if (blocks.length <= 1) return text;
 
   const seen = [];   // { fp, len, words }
