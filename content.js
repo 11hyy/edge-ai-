@@ -184,10 +184,22 @@ function extractTextFromElement(el) {
   const paragraphs = [];
   extractParagraphs(clone, paragraphs);
 
-  if (paragraphs.length === 0) {
+  // 过滤内嵌 AI 助手打招呼内容
+  const aiChatPatterns = [
+    /我是.*(?:学伴|助手|小[Uu])/, /很高兴.*(?:一起学习|为你服务)/,
+    /(?:学习|问题|困惑).*(?:告诉|问)我/, /我是你的.*助手/
+  ];
+  const filtered = paragraphs.filter(p => {
+    for (const re of aiChatPatterns) {
+      if (re.test(p)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
     return clone.textContent.replace(/\s+/g, ' ').trim();
   }
-  return paragraphs.join('\n\n');
+  return filtered.join('\n\n');
 }
 
 function extractParagraphs(node, result) {
