@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "网页AI助手",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "读取网页内容并通过AI进行分析，以小窗形式显示回复",
   "permissions": ["sidePanel", "storage", "activeTab", "scripting", "declarativeNetRequest"],
   "host_permissions": ["<all_urls>"],
